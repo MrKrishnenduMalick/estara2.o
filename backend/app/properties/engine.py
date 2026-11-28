@@ -448,13 +448,18 @@ async def recommend(
         exclude_ids=exclude or [],
         data_source=data_source,
     )
+    # A buyer who named no property type but wants bedrooms or a home sees homes first.
+    if not b.property_types and (
+        b.bedrooms_min is not None or b.purpose in (None, "self_use", "family_home", "second_home")
+    ):
+        base.category = "residential"
     relaxed: list[str] = []
     candidates: list[Property] = []
     steps = [
         ("", {}),
         ("locality", {"localities": []}),
         ("bedrooms", {"bedrooms_min": None, "bedrooms_max": None}),
-        ("property type", {"property_types": []}),
+        ("property type", {"property_types": [], "category": None}),
     ]
     for name, change in steps:
         for k, v in change.items():
@@ -553,6 +558,12 @@ async def recommend(
                 "talking_point": p.talking_points[0] if p.talking_points else None,
             }
         )
+    if b.bedrooms_min is not None and "bedrooms" not in relaxed:
+        hi = b.bedrooms_max if b.bedrooms_max is not None else 99
+        if not any(
+            s[1].bedrooms is not None and b.bedrooms_min <= s[1].bedrooms <= hi for _, s in picks
+        ):
+            relaxed.append("bedrooms")
     return {
         "results": results,
         "relaxed": relaxed,
@@ -671,7 +682,10 @@ def compare(
         lambda p: (p.investment or {}).get("estimated_gross_rental_yield_pct"),
         reverse=True,
     )
-    lines = [f"{name} wins on {k}" for k, name in winners.items()]
+    by_name: dict[str, list[str]] = {}
+    for k, name in winners.items():
+        by_name.setdefault(name, []).append(k)
+    lines = [f"{name} wins on {', '.join(ks)}" for name, ks in by_name.items()]
     return {
         "properties": rows,
         "winners": winners,

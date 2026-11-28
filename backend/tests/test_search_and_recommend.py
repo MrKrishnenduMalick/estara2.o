@@ -113,3 +113,19 @@ async def test_public_site_needs_no_login(client, seeded) -> None:  # noqa: ANN0
     d = (await client.get(f"/api/public/properties/{code}")).json()
     assert d["demo_status"].startswith("FICTIONAL") and d["amenities"]
     assert (await client.get("/api/public/stats")).json()["properties"] > 0
+
+
+async def test_other_bedroom_counts_are_flagged_and_homes_come_first(seeded) -> None:  # noqa: ANN001
+    """3 BHK under 1 crore does not exist in Kolkata: anything offered must be flagged as a
+    different bedroom count, and a buyer who named no type is shown homes, not offices."""
+    buyer = engine.Buyer(
+        cities=["Kolkata"], bedrooms_min=3, bedrooms_max=3, budget=Decimal("10000000"),
+        currency="INR", budget_type="maximum", listing_type="sale",
+    )
+    out = await engine.recommend(seeded, buyer)
+    codes = [r["property_id"] for r in out["results"]]
+    picks = list(await seeded.scalars(select(Property).where(Property.property_code.in_(codes))))
+    assert picks, out
+    if any(p.bedrooms != 3 for p in picks):
+        assert "bedrooms" in out["relaxed"]
+    assert all(p.category == "residential" for p in picks)

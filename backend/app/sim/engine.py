@@ -128,7 +128,8 @@ async def extract(db: AsyncSession, text: str) -> dict[str, Any]:
             )
         )
     ):
-        out["budget"] = text
+        m = _BUDGET.search(t)
+        out["budget"] = m.group(0).strip() if m else text
     if _has(
         t,
         "maximum",
@@ -371,7 +372,7 @@ class Sim:
                 "say", "The team will send the details."
             ) + " Would you also like to see one of them in person?", False
         if intent == "compare":
-            ids = self.state.get("shown", [])[:3]
+            ids = self.state.get("shown", [])[:2]
             if len(ids) < 2:
                 return (
                     "Happy to compare. Let me first find a couple of options: which area "
@@ -513,7 +514,7 @@ class Sim:
             prefix + f"Here's a good one: {first['name']} in {first['where']}, "
             f"{first.get('bedrooms', first['type'])}, {first['price']}. "
             f"{first['label']}: {', '.join(first['why_it_fits'][:2])}. "
-            f"To be fair, {first['limitation'].lower()}."
+            f"To be fair, {_lower_first(first['limitation'])}."
         ]
         if len(res) > 1:
             second = res[1]
@@ -522,7 +523,12 @@ class Sim:
                 f"({second['label'].lower()})."
             )
         if r.get("relaxed"):
-            lines.append(f"(I widened the {', '.join(r['relaxed'])} to find these.)")
+            lines.insert(
+                0,
+                prefix + "There's no exact match within that, so I've included options with "
+                "a different " + " and ".join(_WIDER.get(x, x) for x in r["relaxed"]) + ".",
+            )
+            lines[1] = lines[1][len(prefix):] if prefix else lines[1]
         lines.append("Would you like details, a comparison, or to see one in person?")
         return " ".join(lines)
 
@@ -535,7 +541,7 @@ class Sim:
         if r.get("connectivity"):
             parts.append(r["connectivity"][0] + ".")
         if r.get("limitations"):
-            parts.append("One thing to know: " + r["limitations"][0].lower() + ".")
+            parts.append("One thing to know: " + _lower_first(r["limitations"][0]) + ".")
         if r.get("instruction"):
             parts.append("It isn't available right now, but I can suggest similar homes.")
         else:
@@ -614,3 +620,17 @@ async def finish(db: AsyncSession, call: Call) -> dict[str, Any]:
 
 
 TYPE_LABELS = vocab.TYPE_LABELS
+
+
+_WIDER = {"locality": "area", "bedrooms": "bedroom count", "property type": "property type"}
+
+_BUDGET = re.compile(
+    r"(?:₹|\$|£|€|aed|rs\.?|inr|usd|gbp|eur)\s*[\d.,]+\s*(?:lakhs?|lacs?|crores?|cr|million|mn|k)?"
+    r"|[\d.,]+\s*(?:lakhs?|lacs?|crores?|cr|million|mn|k)\b(?:\s*(?:rupees|dollars|pounds|euros|dirhams|aed))?"
+    r"|[\d.,]{4,}\s*(?:rupees|dollars|pounds|euros|dirhams|aed)?",
+    re.I,
+)
+
+
+def _lower_first(s: str) -> str:
+    return s[:1].lower() + s[1:] if s else s

@@ -436,7 +436,10 @@ async def seed_crm(db: AsyncSession, n: int = 40) -> int:
             for j, (tool, args) in enumerate(
                 [
                     ("get_buyer_profile", {}),
-                    ("update_buyer_profile", {"city": anchor.city, "budget": str(budget)}),
+                    (
+                        "update_buyer_profile",
+                        {"city": anchor.city, "budget": f"{int(budget):,} {anchor.currency}"},
+                    ),
                     ("recommend_properties", {}),
                 ]
             ):
@@ -493,7 +496,7 @@ async def seed_crm(db: AsyncSession, n: int = 40) -> int:
         roll = rng.random()
         if roll < 0.35 and rec["results"] and depth != "light":
             prop = await db.get(Property, uuid.UUID(rec["results"][0]["id"]))
-            slots = await visits.open_slots(db, prop.project, limit=6)
+            slots = await visits.open_slots(db, prop.project, limit=40)
             if slots:
                 v = await visits.book(
                     db, lead, prop, rng.choice(slots).id, actor="ai", data_source="demo"

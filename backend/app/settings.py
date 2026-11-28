@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -55,6 +56,12 @@ class Settings(BaseSettings):
             if v.startswith(prefix):
                 return "postgresql+psycopg://" + v[len(prefix) :]
         return v
+
+    @field_validator("public_base_url")
+    @classmethod
+    def _public_url(cls, v: str) -> str:
+        # On Render the service's own https address is provided as RENDER_EXTERNAL_URL.
+        return (v or os.environ.get("RENDER_EXTERNAL_URL", "")).strip().rstrip("/")
 
     @field_validator("session_secret")
     @classmethod
