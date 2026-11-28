@@ -92,7 +92,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": "Let me look through our listings."
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -193,7 +203,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": "Let me find the best matches for you."
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -220,7 +240,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": "Let me put those side by side."
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -244,7 +274,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": "Let me pull up the details."
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -261,7 +301,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": ""
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -386,7 +436,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": ""
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -425,7 +485,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": ""
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -442,7 +512,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": ""
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -470,7 +550,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": "Let me check the visit times."
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -507,7 +597,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": "Booking that for you now."
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -542,7 +642,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": "Let me update that visit."
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -574,7 +684,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": "I'll note that for the team."
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -614,7 +734,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": ""
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -637,7 +767,17 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": ""
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   },
   {
     "type": "function",
@@ -660,6 +800,16 @@
       "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
       "timeoutSeconds": 20,
       "credentialId": "<VAPI_CREDENTIAL_ID>"
-    }
+    },
+    "messages": [
+      {
+        "type": "request-start",
+        "content": ""
+      },
+      {
+        "type": "request-failed",
+        "content": "Sorry, I couldn't get that just now. The team will confirm it for you."
+      }
+    ]
   }
 ]

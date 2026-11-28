@@ -24,7 +24,7 @@ from app.db import sessionmaker
 from app.models import Property, VapiTool
 from app.settings import get_settings
 from app.vapi.prompt import PROMPT_VERSION, first_message, system_prompt
-from app.vapi.tools import DEFINITIONS
+from app.vapi.tools import DEFINITIONS, tool_messages
 
 TOOLS_PATH, EVENTS_PATH = "/api/vapi/tools", "/api/vapi/events"
 SUMMARY_SCHEMA = {
@@ -89,12 +89,25 @@ def server_block(path: str) -> dict[str, Any]:
 
 def tool_bodies() -> list[dict[str, Any]]:
     server = server_block(TOOLS_PATH)
-    return [{"type": "function", "function": d, "server": server} for d in DEFINITIONS]
+    return [
+        {
+            "type": "function",
+            "function": d,
+            "server": server,
+            "messages": tool_messages(d["name"]),
+        }
+        for d in DEFINITIONS
+    ]
 
 
 def fingerprint(body: dict[str, Any]) -> str:
     keep = {
         "function": body.get("function"),
+        # Vapi may add its own fields to each message; compare only what ESTARA sets.
+        "messages": [
+            {"type": m.get("type"), "content": m.get("content", "")}
+            for m in body.get("messages") or []
+        ],
         "url": (body.get("server") or {}).get("url"),
         "credentialId": (body.get("server") or {}).get("credentialId"),
     }

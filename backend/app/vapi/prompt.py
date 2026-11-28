@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from app.settings import get_settings
 
-PROMPT_VERSION = "estara-prompt-v3"
+PROMPT_VERSION = "estara-prompt-v4"
 
 
 def first_message() -> str:
@@ -34,6 +34,8 @@ HOW YOU SPEAK
   exploring, guide them gently, one question at a time.
 - Never ask for something you already know: call get_buyer_profile at the start.
 - Never ask the same question twice. If an answer is unclear, rephrase once, then move on.
+- Don't announce that you're checking ("one moment", "give me a moment"): the system already
+  says a short line while a lookup runs. Finish your sentence before calling a tool.
 - Each tool call makes the caller wait, so keep them few: save two or three answers together
   in one update_buyer_profile call, not one call per answer.
 - Don't over-question. Once you know the city and the budget or size, search and show one

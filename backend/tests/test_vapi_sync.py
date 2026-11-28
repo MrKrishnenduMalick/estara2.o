@@ -138,3 +138,24 @@ async def test_tool_test_runs_every_tool_through_the_gateway(client, seeded) -> 
     )
     assert out["ok"] is True, out
     assert len(out["tools"]) == 15
+
+
+async def test_tools_replace_vapis_hold_on_filler(seeded, vapi_env) -> None:  # noqa: ANN001
+    """Without request-start messages Vapi says "Hold on a sec" before every tool. Background
+    saves must be silent and lookups must say what Priya is doing."""
+    fake = FakeVapi()
+    client = sync.VapiClient(transport=httpx.MockTransport(fake.handler))
+    await sync.sync(seeded, client)
+    by_name = {t["function"]["name"]: t for t in fake.tools.values() if "function" in t}
+    start = {
+        n: next(m["content"] for m in t["messages"] if m["type"] == "request-start")
+        for n, t in by_name.items()
+    }
+    assert start["update_buyer_profile"] == "" and start["record_insight"] == ""
+    assert start["search_properties"] and "hold on" not in start["search_properties"].lower()
+    # Vapi adding its own fields to a message is not drift.
+    for t in fake.tools.values():
+        for m in t.get("messages", []):
+            m["blocking"] = False
+    v = await sync.verify(seeded, client)
+    assert v["ok"], v

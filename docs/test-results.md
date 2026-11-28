@@ -12,7 +12,7 @@ services were **not** tested here, because they need your accounts. See the bott
 
 | Check | Result |
 | --- | --- |
-| Backend tests (`pytest`) | **48 passed**, 0 failed (after the live-call fixes) |
+| Backend tests (`pytest`) | **49 passed**, 0 failed (after the live-call fixes) |
 | Backend lint (`ruff check app tests`) | passed |
 | Dataset validator (`dataset/validate.py`) | **PASS**: 1,182 records, 0 invalid, 0 duplicate IDs, records or descriptions |
 | Website type check (`tsc --noEmit`) | passed |
@@ -145,3 +145,12 @@ The 3 BHK apartment at ₹1.05 Cr was found, and the unit name was read correctl
 - **Long tool answers were cut mid-JSON.** They are now trimmed field by field and stay valid.
 - **"1 crore" was heard as "1 year".** Priya now confirms once ("is that 1 crore rupees?")
   instead of looping.
+
+## "Hold on a sec" fillers (29 November 2026)
+
+Vapi plays its own filler before every tool that has no start message, and Priya saved
+details often, so the caller heard "Hold on a sec… This'll just take a sec" again and again.
+Each tool now carries its own message: background saves are silent, and lookups say one
+fitting line ("Let me check the visit times."). A failed tool says "Sorry, I couldn't get that
+just now. The team will confirm it for you." This is covered by a new sync test; prompt v4
+also tells Priya not to announce her own lookups.

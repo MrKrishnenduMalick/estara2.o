@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 os.environ.setdefault("SESSION_SECRET", "export-only-not-a-real-secret-0123456789")
 
 from app.vapi.prompt import PROMPT_VERSION, first_message, system_prompt  # noqa: E402
-from app.vapi.tools import DEFINITIONS  # noqa: E402
+from app.vapi.tools import DEFINITIONS, tool_messages  # noqa: E402
 
 out = ROOT / "vapi"
 out.mkdir(exist_ok=True)
@@ -24,6 +24,7 @@ tools = [
         "function": d,
         "server": {"url": "<PUBLIC_BASE_URL>/api/vapi/tools", "timeoutSeconds": 20,
                    "credentialId": "<VAPI_CREDENTIAL_ID>"},
+        "messages": tool_messages(d["name"]),
     }
     for d in DEFINITIONS
 ]

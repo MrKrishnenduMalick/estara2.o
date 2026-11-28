@@ -89,6 +89,36 @@ HANDLERS: dict[str, Handler] = {}
 DEFINITIONS: list[dict[str, Any]] = []
 
 
+# What the caller hears while a tool runs. Without this Vapi plays its own filler ("Hold on a
+# sec", "This'll just take a sec") on every call, which interrupts Priya mid-sentence. Quick
+# background saves stay silent; real lookups get one short line that says what she is doing.
+START_MESSAGES = {
+    "get_buyer_profile": "",
+    "update_buyer_profile": "",
+    "record_insight": "",
+    "qualify_buyer": "",
+    "create_follow_up": "",
+    "get_faq_answer": "",
+    "transfer_to_human": "",
+    "search_properties": "Let me look through our listings.",
+    "recommend_properties": "Let me find the best matches for you.",
+    "compare_properties": "Let me put those side by side.",
+    "get_property_details": "Let me pull up the details.",
+    "get_visit_slots": "Let me check the visit times.",
+    "book_site_visit": "Booking that for you now.",
+    "change_site_visit": "Let me update that visit.",
+    "request_callback": "I'll note that for the team.",
+}
+FAILED_MESSAGE = "Sorry, I couldn't get that just now. The team will confirm it for you."
+
+
+def tool_messages(name: str) -> list[dict[str, str]]:
+    return [
+        {"type": "request-start", "content": START_MESSAGES.get(name, "")},
+        {"type": "request-failed", "content": FAILED_MESSAGE},
+    ]
+
+
 def tool(
     name: str, description: str, properties: dict[str, Any], required: list[str] | None = None
 ) -> Callable[[Handler], Handler]:
