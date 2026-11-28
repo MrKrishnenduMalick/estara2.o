@@ -129,3 +129,27 @@ async def test_other_bedroom_counts_are_flagged_and_homes_come_first(seeded) -> 
     if any(p.bedrooms != 3 for p in picks):
         assert "bedrooms" in out["relaxed"]
     assert all(p.category == "residential" for p in picks)
+
+
+async def test_flat_means_apartment_and_short_timelines_prefer_ready_homes(seeded) -> None:  # noqa: ANN001
+    """From a live call: '4 BHK flat in Kolkata, about 1 crore, flexible, moving next month'.
+    A flat and an apartment are the same home, so the 3-bedroom apartment at 1.05 crore must
+    be found, rather than dropping to a 2-bedroom flat."""
+    buyer = engine.Buyer(
+        cities=["Kolkata"], property_types=["flat"], bedrooms_min=4, bedrooms_max=4,
+        budget=Decimal("10000000"), currency="INR", budget_type="flexible",
+        listing_type="sale", timeline_months=1,
+    )
+    out = await engine.recommend(seeded, buyer)
+    codes = [r["property_id"] for r in out["results"]]
+    picks = list(await seeded.scalars(select(Property).where(Property.property_code.in_(codes))))
+    assert any(p.bedrooms == 3 for p in picks), [(p.bedrooms, p.property_type) for p in picks]
+    assert "bedrooms" in out["relaxed"]
+    assert all(p.price_amount <= Decimal("11000000") for p in picks)
+
+
+def test_unit_names_are_speakable() -> None:
+    assert engine.say_name("Skylark Gardens A-0508, 2 BHK flat") == (
+        "Skylark Gardens unit A 508, 2 BHK flat"
+    )
+    assert engine.say_name("Aurora Acres Unit 63, plot") == "Aurora Acres Unit 63, plot"

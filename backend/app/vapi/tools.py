@@ -144,6 +144,8 @@ async def _property(db: AsyncSession, ref: Any) -> Property | None:
     p = await db.scalar(select(Property).where(Property.property_code == ref.upper()))
     if p:
         return p
+    # The voice hears names as "Skylark Gardens unit A 508"; the data says "A-0508".
+    ref = re.sub(r"\bunit ([A-Za-z]) ?(\d+)", lambda m: f"{m[1].upper()}-{m[2].zfill(4)}", ref)
     return await db.scalar(select(Property).where(Property.name.ilike(f"%{ref}%")).limit(1))
 
 

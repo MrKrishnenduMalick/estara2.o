@@ -20,6 +20,7 @@ from app.db import get_db
 from app.models import Call, Lead, Setting
 from app.settings import get_settings
 from app.sim import engine as sim
+from app.vapi.prompt import first_message
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 Db = Annotated[AsyncSession, Depends(get_db)]
@@ -131,10 +132,7 @@ async def sim_start(request: Request, db: Db) -> dict[str, Any]:
         raise HTTPException(429, "Too many demo calls from here; try again in an hour")
     call = await sim.start(db, client_ip(request))
     s = get_settings()
-    greeting = (
-        f"Hi, this is {s.agent_name}, an AI assistant with {s.company_name}. "
-        "Are you looking to buy, rent or invest, and in which city?"
-    )
+    greeting = first_message()
     call.transcript = f"{s.agent_name}: {greeting}\n"
     await db.commit()
     return {"call_id": str(call.id), "reply": greeting}

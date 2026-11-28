@@ -9,6 +9,7 @@ import pytest
 
 from app.settings import get_settings
 from app.vapi import sync
+from app.vapi.prompt import PROMPT_VERSION
 from app.vapi.tools import DEFINITIONS
 
 
@@ -92,7 +93,7 @@ async def test_sync_creates_attaches_and_verifies(seeded, vapi_env) -> None:  # 
     model = fake.assistant["model"]
     assert model["provider"] == "openai" and model["model"] == "gpt-4.1-mini"  # kept
     assert "tools" not in model and len(model["toolIds"]) == 16  # 15 functions + endCall
-    assert "estara-prompt-v1" in model["messages"][0]["content"]
+    assert PROMPT_VERSION in model["messages"][0]["content"]
     assert fake.assistant["server"]["url"].endswith("/api/vapi/events")
     fn_tool = next(
         t for t in fake.tools.values() if t.get("function", {}).get("name") == "search_properties"

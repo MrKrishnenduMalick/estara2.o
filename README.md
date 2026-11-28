@@ -69,7 +69,7 @@ All guides are in [docs/](docs/):
 
 What has been tested here:
 
-- Backend: 45 tests.
+- Backend: 47 tests.
 - Dataset: the validator passes.
 - Website and dashboard: type check, lint and build pass.
 - Whole demo: the end-to-end browser test passes 16 of 16, against a local database.

@@ -284,6 +284,12 @@ def _f(v: Decimal | None) -> float | None:
     return float(v) if v is not None else None
 
 
+def say_name(name: str) -> str:
+    """'Skylark Gardens A-0508, 2 BHK flat' -> 'Skylark Gardens unit A 508, 2 BHK flat', so a
+    voice reads the unit number naturally instead of 'A minus zero five zero eight'."""
+    return re.sub(r"\b([A-Z])-0*(\d+)", r"unit \1 \2", name)
+
+
 def spoken(p: Property) -> dict[str, Any]:
     """Short facts for the voice agent: ready-to-say strings, no raw formatting needed."""
     beds = (
@@ -298,7 +304,7 @@ def spoken(p: Property) -> dict[str, Any]:
         k: v
         for k, v in {
             "property_id": p.property_code,
-            "name": p.name,
+            "name": say_name(p.name),
             "where": f"{p.locality}, {p.city}" if p.locality else p.city,
             "type": vocab.TYPE_LABELS.get(p.property_type, p.property_type),
             "bedrooms": beds,
@@ -315,6 +321,19 @@ def spoken(p: Property) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- recommendations
+
+# Words buyers use for the same thing: in India "flat" and "apartment" mean the same home.
+SAME_TYPE = {"flat": ["flat", "apartment"], "apartment": ["apartment", "flat"]}
+
+
+def _types(types: list[str]) -> list[str]:
+    out: list[str] = []
+    for t in types:
+        for x in SAME_TYPE.get(t, [t]):
+            if x not in out:
+                out.append(x)
+    return out
+
 
 
 @dataclass
@@ -382,7 +401,7 @@ def _score(p: Property, b: Buyer, medians: dict) -> tuple[int, list[str], bool]:
     elif b.cities and any(c.lower() in p.city.lower() for c in b.cities):
         pts += 10
         why.append(f"in {p.city}")
-    if b.property_types and p.property_type in b.property_types:
+    if b.property_types and p.property_type in _types(b.property_types):
         pts += 15
         kind = vocab.TYPE_LABELS.get(p.property_type, "").lower()
         why.append(f"{'an' if kind[:1] in 'aeiou' else 'a'} {kind}")
@@ -407,13 +426,16 @@ def _score(p: Property, b: Buyer, medians: dict) -> tuple[int, list[str], bool]:
     if b.purpose == "family_home" and ((p.bedrooms or 0) >= 3 or "family" in p.tags):
         pts += 8
         why.append("suits a family")
-    if (
-        b.timeline_months is not None
-        and b.timeline_months <= 6
-        and p.construction_status == "ready"
-    ):
-        pts += 5
-        why.append("ready to move in, which fits your timeline")
+    if b.timeline_months is not None and b.timeline_months <= 12:
+        if p.construction_status == "ready":
+            pts += 15
+            why.append("ready to move in, which fits your timeline")
+        elif p.possession_date:
+            months = (p.possession_date.year - date.today().year) * 12 + (
+                p.possession_date.month - date.today().month
+            )
+            if months > b.timeline_months + 6:
+                pts -= 12
     med = medians.get((p.city, p.locality, p.area_unit))
     ppa = price_per_area(p)
     if med and ppa and ppa < med * Decimal("0.95"):
@@ -437,7 +459,7 @@ async def recommend(
         countries=b.countries,
         cities=b.cities,
         localities=b.localities,
-        property_types=b.property_types,
+        property_types=_types(b.property_types),
         listing_type=b.listing_type or "sale",
         bedrooms_min=b.bedrooms_min - 1 if b.bedrooms_min else None,
         bedrooms_max=b.bedrooms_max + 1 if b.bedrooms_max else None,

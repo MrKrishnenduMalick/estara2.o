@@ -12,7 +12,7 @@ services were **not** tested here, because they need your accounts. See the bott
 
 | Check | Result |
 | --- | --- |
-| Backend tests (`pytest`) | **45 passed**, 0 failed |
+| Backend tests (`pytest`) | **47 passed**, 0 failed (after the live-call fixes) |
 | Backend lint (`ruff check app tests`) | passed |
 | Dataset validator (`dataset/validate.py`) | **PASS**: 1,182 records, 0 invalid, 0 duplicate IDs, records or descriptions |
 | Website type check (`tsc --noEmit`) | passed |
@@ -122,3 +122,15 @@ PASS  phone: no script errors (0 ms)
 | Tool sync against the real Vapi API | built (tested against a mock of Vapi's API) | Voice tools > **Sync**, then **Verify**, both green |
 | Render deployment | built (start script tested locally) | `https://YOUR-API/api/health` shows `"database":"ok"` |
 | Supabase database and pg_cron jobs | built (SQL not run on Supabase) | `select * from cron.job_run_details` shows successful runs |
+
+## First live voice call (29 November 2026, run by the user)
+
+A real Vapi web call reached the deployed API. The tools ran, honest widening was announced,
+and a callback was booked with the caller's name and number. The call showed four problems,
+all fixed in prompt v2 with 2 new tests:
+
+- "Flat" didn't match listings typed "apartment", so a 3-bedroom at ₹1.05 Cr was missed.
+- Homes with possession years away were offered to a buyer moving next month.
+- Unit codes like "A-0508" were read aloud badly; they are now spoken as "unit A 508".
+- There were too many tool calls during discovery (one per answer), causing repeated "hold on"
+  pauses; answers are now saved in batches and Priya searches sooner.
