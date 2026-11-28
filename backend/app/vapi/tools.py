@@ -1,0 +1,906 @@
+"""Priya's tools: one definition (name, description, JSON schema) and one handler each.
+
+The same handlers serve Vapi's Function tools (through the gateway) and the simulated call.
+Every handler sees only the current caller's lead, returns facts from the database in
+ready-to-say words, and never invents a price, date, offer or appointment."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import vocab
+from app.crm import service as crm
+from app.models import (
+    BuyerPreferences,
+    Call,
+    Lead,
+    LeadProperty,
+    Property,
+    Setting,
+    SiteVisit,
+    TeamMember,
+)
+from app.money import USD_RATES
+from app.parsing import parse_amount, parse_int
+from app.properties import engine
+from app.settings import get_settings
+from app.visits import service as visits
+
+CONFIRM = "Say the team will confirm this; do not guess."
+
+
+@dataclass
+class ToolContext:
+    db: AsyncSession
+    call: Call
+    actor: str = "ai"
+
+    async def lead(self) -> Lead:
+        if self.call.lead_id:
+            lead = await self.db.get(Lead, self.call.lead_id)
+            if lead:
+                return lead
+        lead = None
+        if self.call.caller_number:
+            lead = await self.db.scalar(
+                select(Lead)
+                .where(Lead.phone == self.call.caller_number)
+                .order_by(Lead.created_at.desc())
+                .limit(1)
+            )
+        if lead is None:
+            source = {"phone": "phone_call", "simulated": "simulated_call"}.get(
+                self.call.channel, "web_call"
+            )
+            lead = Lead(
+                preferences=BuyerPreferences(),
+                source=source,
+                phone=self.call.caller_number,
+                status="new",
+                data_source=self.call.data_source,
+            )
+            self.db.add(lead)
+            await self.db.flush()
+            await crm.event(
+                self.db,
+                lead,
+                "call",
+                f"First contact by {source.replace('_', ' ')}",
+                actor="system",
+            )
+        crm.prefs(lead)
+        self.call.lead_id = lead.id
+        crm.touch(lead)
+        await crm.advance(self.db, lead, "contacted", actor=self.actor)
+        await self.db.flush()
+        return lead
+
+
+Handler = Callable[[ToolContext, dict[str, Any]], Awaitable[dict[str, Any]]]
+HANDLERS: dict[str, Handler] = {}
+DEFINITIONS: list[dict[str, Any]] = []
+
+
+def tool(
+    name: str, description: str, properties: dict[str, Any], required: list[str] | None = None
+) -> Callable[[Handler], Handler]:
+    def wrap(fn: Handler) -> Handler:
+        HANDLERS[name] = fn
+        DEFINITIONS.append(
+            {
+                "name": name,
+                "description": description,
+                "parameters": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": required or [],
+                },
+            }
+        )
+        return fn
+
+    return wrap
+
+
+S = {"type": "string"}
+I = {"type": "integer"}  # noqa: E741
+N = {"type": "number"}
+B = {"type": "boolean"}
+SL = {"type": "array", "items": {"type": "string"}}
+NEEDS_KEYS = ("cities", "localities", "property_types", "bedrooms_min", "budget_amount")
+
+SEARCH_PROPS = {
+    "city": S | {"description": "City, e.g. Kolkata, Dubai, London"},
+    "locality": S | {"description": "Neighbourhood or area, e.g. New Town, Dubai Marina"},
+    "country": S,
+    "property_type": S | {"enum": sorted(vocab.PROPERTY_TYPES)},
+    "listing_type": S | {"enum": ["sale", "rent"]},
+    "bedrooms": I,
+    "budget": S | {"description": "As the caller said it, e.g. '80 lakh', '2 million dirhams'"},
+    "budget_type": S | {"enum": sorted(vocab.BUDGET_TYPES)},
+    "area_min": N,
+    "amenities": SL,
+    "purpose": S | {"enum": sorted(vocab.PURPOSES)},
+    "ready_to_move": B,
+}
+
+
+async def _property(db: AsyncSession, ref: Any) -> Property | None:
+    if not ref:
+        return None
+    ref = str(ref).strip()
+    try:
+        return await db.get(Property, uuid.UUID(ref))
+    except ValueError:
+        pass
+    p = await db.scalar(select(Property).where(Property.property_code == ref.upper()))
+    if p:
+        return p
+    return await db.scalar(select(Property).where(Property.name.ilike(f"%{ref}%")).limit(1))
+
+
+def _merge_search_args(lead: Lead, a: dict[str, Any]) -> list[str]:
+    """Save what the caller said into their profile; returns the fields updated."""
+    p = crm.prefs(lead)
+    changed = []
+    if a.get("city"):
+        p.cities = sorted({*p.cities, str(a["city"]).strip().title()})
+        changed.append("city")
+    if a.get("locality"):
+        p.localities = sorted({*p.localities, str(a["locality"]).strip()})
+        changed.append("locality")
+    if a.get("country"):
+        p.countries = [str(a["country"]).strip()]
+    if a.get("property_type") in vocab.PROPERTY_TYPES:
+        p.property_types = sorted({*p.property_types, a["property_type"]})
+        changed.append("type")
+    if a.get("listing_type") in vocab.LISTING_TYPES:
+        p.listing_type = a["listing_type"]
+    beds = parse_int(a.get("bedrooms"))
+    if beds is not None:
+        p.bedrooms_min = p.bedrooms_max = beds
+        changed.append("bedrooms")
+    if a.get("budget"):
+        amount, cur = parse_amount(a["budget"], p.budget_currency or _guess_currency(p))
+        if amount:
+            p.budget_amount, p.budget_currency = amount, cur or "USD"
+            changed.append("budget")
+    if a.get("budget_type") in vocab.BUDGET_TYPES:
+        p.budget_type = a["budget_type"]
+    if a.get("area_min"):
+        p.area_min = crm.as_decimal(a["area_min"])
+    if a.get("amenities"):
+        p.amenities = sorted({*p.amenities, *[str(x) for x in a["amenities"]]})
+    if a.get("purpose") in vocab.PURPOSES:
+        p.purpose = a["purpose"]
+    return changed
+
+
+def _guess_currency(p: Any) -> str | None:
+    cities = " ".join(p.cities + p.countries).lower()
+    for words, cur in (
+        ("dubai abu dhabi emirates", "AED"),
+        ("london manchester birmingham uk", "GBP"),
+        ("toronto vancouver canada", "CAD"),
+        ("singapore", "SGD"),
+        ("sydney australia", "AUD"),
+        ("lisbon portugal", "EUR"),
+        ("new york houston los angeles chicago usa", "USD"),
+    ):
+        if any(w in cities for w in words.split()):
+            return cur
+    return "INR" if cities else None
+
+
+@tool(
+    "search_properties",
+    "Search available properties in the database. Use whenever the caller gives or changes "
+    "what they want (location, type, bedrooms, budget). Returns up to 5 matches with "
+    "ready-to-say facts. Never describe a property that is not in the results.",
+    SEARCH_PROPS,
+)
+async def search_properties(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    _merge_search_args(lead, a)
+    b = crm.buyer_of(lead)
+    cap = b.cap()
+    c = engine.Criteria(
+        cities=b.cities,
+        localities=b.localities,
+        countries=b.countries,
+        property_types=b.property_types,
+        listing_type=b.listing_type or "sale",
+        bedrooms_min=b.bedrooms_min,
+        bedrooms_max=b.bedrooms_max,
+        price_max=cap,
+        currency=b.currency,
+        area_min=b.area_min,
+        amenities=b.amenities[:3],
+        availability=list(engine.LIVE),
+        purpose=b.purpose,
+        construction_status="ready" if a.get("ready_to_move") else None,
+    )
+    rows, total = await engine.search(ctx.db, c, page_size=5)
+    if not rows and b.localities:
+        c.localities = []
+        rows, total = await engine.search(ctx.db, c, page_size=5)
+    await crm.rescore(ctx.db, lead)
+    if not rows:
+        return {
+            "status": "none",
+            "matches": 0,
+            "message": "No available property matches all of that"
+            + (" within the budget" if cap else "")
+            + ".",
+            "suggest": "Offer to widen the area, change the size, or "
+            + ("adjust the budget." if cap else "set a budget."),
+            "budget_rule": "Never suggest anything above a maximum or fixed budget.",
+        }
+    return {
+        "status": "ok",
+        "matches": total,
+        "showing": len(rows),
+        "properties": [engine.spoken(p) for p in rows],
+        "hint": "Mention at most two or three, then ask what matters most to them.",
+    }
+
+
+@tool(
+    "recommend_properties",
+    "Recommend up to 3 properties for this caller, each labelled (best within budget, best "
+    "value, best for family, best investment, best location) with why it fits, its limitation "
+    "and how it differs from the others. Use after you know location and budget or type.",
+    SEARCH_PROPS | {"exclude_property_ids": SL},
+)
+async def recommend_properties(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    _merge_search_args(lead, a)
+    exclude = []
+    for ref in a.get("exclude_property_ids") or []:
+        p = await _property(ctx.db, ref)
+        if p:
+            exclude.append(p.id)
+    out = await engine.recommend(ctx.db, crm.buyer_of(lead), exclude=exclude)
+    for r in out["results"]:
+        await crm.link_property(
+            ctx.db,
+            lead,
+            uuid.UUID(r["id"]),
+            "recommended",
+            f"{r['label']}: {'; '.join(r['why_it_fits'])}",
+        )
+        r.pop("id")
+        r.pop("score")
+    if out["results"]:
+        await crm.advance(ctx.db, lead, "property_recommended", actor=ctx.actor)
+        await crm.event(
+            ctx.db,
+            lead,
+            "recommendation",
+            ", ".join(r["name"] for r in out["results"]),
+            actor=ctx.actor,
+        )
+    await crm.rescore(ctx.db, lead)
+    status = "ok" if out["results"] else "none"
+    return {
+        "status": status,
+        **out,
+        "hint": "Explain the first one in two sentences, mention its limitation honestly, "
+        "then ask if they would like to see it in person.",
+    }
+
+
+@tool(
+    "compare_properties",
+    "Compare 2 or 3 properties on price, space, price per area, location, transit, amenities, "
+    "readiness and budget fit. Returns which one wins on each point.",
+    {"property_ids": SL | {"description": "Property ids (e.g. EST-IN-KOL-0012) or names"}},
+    ["property_ids"],
+)
+async def compare_properties(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    props = []
+    for ref in (a.get("property_ids") or [])[:3]:
+        p = await _property(ctx.db, ref)
+        if p and p.id not in {x.id for x in props}:
+            props.append(p)
+    if len(props) < 2:
+        return {
+            "status": "needs",
+            "message": "Two or three known properties are needed. "
+            "Use the property ids from earlier results.",
+        }
+    pr = crm.prefs(lead)
+    result = engine.compare(
+        props, pr.budget_amount, pr.budget_currency, await engine.locality_medians(ctx.db)
+    )
+    for p in props:
+        await crm.link_property(ctx.db, lead, p.id, "compared")
+    for r in result["properties"]:
+        r.pop("id")
+    return {
+        "status": "ok",
+        **result,
+        "hint": "Say it conversationally: which one suits which priority.",
+    }
+
+
+@tool(
+    "get_property_details",
+    "Full facts for one property: price, size, status and possession, availability, "
+    "amenities, connectivity, advantages and limitations. Use before answering detailed "
+    "questions about a property.",
+    {"property_id": S | {"description": "Property id or name from earlier results"}},
+    ["property_id"],
+)
+async def get_property_details(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    p = await _property(ctx.db, a.get("property_id"))
+    if p is None:
+        return {
+            "status": "unavailable",
+            "message": "That property is not in our data.",
+            "instruction": CONFIRM,
+        }
+    await crm.link_property(ctx.db, lead, p.id, "viewed")
+    yld = (p.investment or {}).get("estimated_gross_rental_yield_pct")
+    out = engine.spoken(p) | {
+        "status": "ok",
+        "developer": p.developer.name if p.developer else None,
+        "furnishing": (p.furnishing or "").replace("_", "-") or None,
+        "floor": f"floor {p.floor} of {p.total_floors}"
+        if p.floor is not None and p.total_floors
+        else None,
+        "parking": p.parking,
+        "amenities": p.amenities[:10],
+        "connectivity": p.connectivity,
+        "nearby": p.landmarks[:4],
+        "advantages": p.advantages[:4],
+        "limitations": p.disadvantages[:3],
+        "talking_points": p.talking_points[:3],
+        "rental_yield_estimate": f"{yld}% gross, an estimate from the listing data, not a guarantee"
+        if yld
+        else None,
+        "not_in_data": "payment plans, discounts and offers: the team confirms these",
+    }
+    if p.availability in ("sold_out", "on_hold"):
+        out["instruction"] = "This one is not available now. Say so, then offer similar ones."
+    return {k: v for k, v in out.items() if v not in (None, [], "")}
+
+
+@tool(
+    "get_buyer_profile",
+    "What we already know about this caller: their needs, budget, recommended properties and "
+    "visits. Use at the start of the call and before asking questions, so you never ask "
+    "twice.",
+    {},
+)
+async def get_buyer_profile(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    linked = list(
+        await ctx.db.scalars(
+            select(LeadProperty)
+            .where(LeadProperty.lead_id == lead.id, LeadProperty.relation == "recommended")
+            .limit(5)
+        )
+    )
+    upcoming = list(
+        await ctx.db.scalars(
+            select(SiteVisit).where(
+                SiteVisit.lead_id == lead.id,
+                SiteVisit.status.in_(["requested", "confirmed", "rescheduled"]),
+            )
+        )
+    )
+    missing = [
+        k
+        for k in ("locations", "budget", "property_types", "timeline", "name")
+        if k not in crm.profile_text(lead)
+    ]
+    return {
+        "status": "ok",
+        "profile": crm.profile_text(lead),
+        "recommended": [lp.property.name for lp in linked],
+        "visits": [
+            f"{v.property.name if v.property else 'a property'}: "
+            f"{visits.label(v.scheduled_at, v.property.city if v.property else None)}"
+            f" ({v.status})"
+            for v in upcoming
+        ],
+        "still_unknown": missing,
+    }
+
+
+@tool(
+    "update_buyer_profile",
+    "Save what the caller tells you about themselves and their needs, as soon as they say "
+    "it: name, phone, budget and how flexible it is, timeline, purpose, financing, "
+    "decision makers, family size, preferences.",
+    {
+        "name": S,
+        "phone": S,
+        "email": S,
+        "city": S,
+        "locality": S,
+        "country": S,
+        "property_type": S | {"enum": sorted(vocab.PROPERTY_TYPES)},
+        "listing_type": S | {"enum": ["sale", "rent"]},
+        "bedrooms": I,
+        "budget": S | {"description": "As said, e.g. '1.2 crore', 'AED 2 million'"},
+        "budget_type": S
+        | {
+            "enum": sorted(vocab.BUDGET_TYPES),
+            "description": "maximum = never above; flexible = can stretch",
+        },
+        "stretch_percent": I,
+        "purpose": S | {"enum": sorted(vocab.PURPOSES)},
+        "timeline": S | {"description": "When they want to buy, e.g. 'in 3 months'"},
+        "financing": S | {"enum": sorted(vocab.FINANCING)},
+        "decision_makers": S,
+        "decision_makers_involved": B,
+        "family_size": I,
+        "amenities": SL,
+        "site_visit_interest": B,
+    },
+)
+async def update_buyer_profile(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    p = crm.prefs(lead)
+    saved = _merge_search_args(lead, a)
+    if a.get("name"):
+        lead.full_name = str(a["name"]).strip()[:120]
+        saved.append("name")
+    if a.get("phone"):
+        digits = re.sub(r"[^\d+]", "", str(a["phone"]))
+        if len(re.sub(r"\D", "", digits)) >= 7:
+            lead.phone = digits[:20]
+            saved.append("phone")
+    if a.get("email") and "@" in str(a["email"]):
+        lead.email = str(a["email"]).strip()[:254]
+        saved.append("email")
+    if a.get("stretch_percent") is not None:
+        p.stretch_pct = max(0, min(50, parse_int(a["stretch_percent"]) or 0))
+        p.budget_type = p.budget_type or "flexible"
+    if a.get("timeline"):
+        p.timeline_text = str(a["timeline"])[:120]
+        p.timeline_months = months_from(str(a["timeline"]))
+        saved.append("timeline")
+    for f in ("financing", "decision_makers"):
+        if a.get(f):
+            setattr(p, f, str(a[f])[:200])
+            saved.append(f)
+    for f in ("decision_makers_involved", "site_visit_interest"):
+        if a.get(f) is not None:
+            setattr(p, f, bool(a[f]))
+    if a.get("family_size"):
+        p.family_size = parse_int(a["family_size"])
+    if a.get("budget_type") in vocab.BUDGET_TYPES:
+        saved.append("budget type")
+    if p.budget_amount and (p.cities or p.localities) and (p.property_types or p.bedrooms_min):
+        await crm.advance(ctx.db, lead, "qualified", actor=ctx.actor)
+    score = await crm.rescore(ctx.db, lead)
+    return {
+        "status": "ok",
+        "saved": sorted(set(saved)),
+        "temperature": score["temperature"],
+        "profile": crm.profile_text(lead),
+    }
+
+
+def months_from(text: str) -> int | None:
+    t = text.lower()
+    if any(w in t for w in ("immediately", "asap", "right away", "this month", "now")):
+        return 1
+    if "next month" in t:
+        return 2
+    n = parse_int(t)
+    if "year" in t:
+        return 12 * (n or 1)
+    if "week" in t:
+        return 1
+    if n and ("month" in t):
+        return n
+    if any(w in t for w in ("explor", "not sure", "no hurry", "just looking")):
+        return 24
+    return None
+
+
+@tool(
+    "record_insight",
+    "Record an objection, a buying signal or interest in a property, the moment you hear it. "
+    "Objection categories: price, location, size, amenities, family, not_ready, exploring, "
+    "trust, information, payment_plan, comparison, visit, investment_returns. Signal "
+    "categories: visit_interest, availability, payment, possession, decision, urgency, "
+    "specific_unit.",
+    {
+        "kind": S | {"enum": sorted(vocab.INSIGHT_KINDS)},
+        "category": S,
+        "detail": S,
+        "property_id": S,
+    },
+    ["kind", "detail"],
+)
+async def record_insight(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    kind = a.get("kind")
+    if kind not in vocab.INSIGHT_KINDS:
+        return {"status": "error", "message": "kind must be objection, buying_signal or interest"}
+    category = str(a.get("category") or "other").lower()
+    allowed = vocab.OBJECTION_CATEGORIES if kind == "objection" else vocab.SIGNAL_CATEGORIES
+    if category not in allowed:
+        category = "other"
+    prop = await _property(ctx.db, a.get("property_id"))
+    await crm.event(
+        ctx.db,
+        lead,
+        kind,
+        str(a.get("detail") or "")[:500],
+        actor=ctx.actor,
+        category=category,
+        property_id=prop.id if prop else None,
+        call_id=ctx.call.id,
+    )
+    if prop and kind == "interest":
+        await crm.link_property(ctx.db, lead, prop.id, "favourite")
+    if kind == "buying_signal" and category == "visit_interest":
+        crm.prefs(lead).site_visit_interest = True
+        await crm.advance(ctx.db, lead, "site_visit_interested", actor=ctx.actor)
+    score = await crm.rescore(ctx.db, lead)
+    out: dict[str, Any] = {
+        "status": "ok",
+        "recorded": f"{kind}: {category}",
+        "temperature": score["temperature"],
+    }
+    if kind == "objection":
+        out["approach"] = OBJECTION_PLAYBOOK.get(category, OBJECTION_PLAYBOOK["other"])
+    return out
+
+
+OBJECTION_PLAYBOOK = {
+    "price": "Acknowledge it. Ask which budget feels right, then use recommend_properties with "
+    "that budget as maximum. Mention value only with facts from the tools.",
+    "location": "Ask what matters about location (commute, schools, family). Offer properties "
+    "in other areas with search_properties.",
+    "size": "Ask the minimum size they need; search again with area_min or more bedrooms.",
+    "amenities": "Ask which amenities matter most; search with them.",
+    "family": "Respect it. Offer details or a shortlist they can share, and a visit with family.",
+    "not_ready": "No pressure. Offer a callback or a follow-up at a time they choose.",
+    "exploring": "Keep it light: share one or two good options and offer a follow-up.",
+    "trust": "Share only facts from the tools (developer, status, possession). Suggest seeing "
+    "the site in person; never make guarantees.",
+    "information": "Use get_property_details or get_faq_answer; if missing, the team confirms.",
+    "payment_plan": "Payment plans are not in the data: create a follow-up so the team sends "
+    "the options.",
+    "comparison": "Use compare_properties and explain which one suits which priority.",
+    "visit": "Offer a callback or details instead; a visit can come later.",
+    "investment_returns": "Never promise returns. Rental yield figures are estimates from the "
+    "data, not guarantees. Offer a call with the team.",
+    "other": "Acknowledge, clarify, answer with facts, offer an alternative and a next step.",
+}
+
+
+@tool(
+    "qualify_buyer",
+    "Score this caller HOT, WARM or COLD with the reasons, using fixed rules. Also tells you "
+    "the most useful thing still unknown, to ask next.",
+    {},
+)
+async def qualify_buyer(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    score = await crm.rescore(ctx.db, lead)
+    weakest = sorted(score["factors"], key=lambda f: f["points"] - f["max"])[0]
+    return {
+        "status": "ok",
+        "temperature": score["temperature"],
+        "score": score["score"],
+        "reasons": [f"{f['factor']}: {f['reason']}" for f in score["factors"]],
+        "ask_next_about": weakest["factor"].lower(),
+    }
+
+
+@tool(
+    "get_visit_slots",
+    "Available site-visit times for a property (next two weeks). Offer two or three times "
+    "and use the slot_id of the one the caller picks.",
+    {"property_id": S, "preferred_day": S | {"description": "e.g. Saturday, weekend, morning"}},
+    ["property_id"],
+)
+async def get_visit_slots(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    await ctx.lead()
+    p = await _property(ctx.db, a.get("property_id"))
+    if p is None or p.project_id is None:
+        return {
+            "status": "unavailable",
+            "message": "No visit times for that property.",
+            "instruction": "Offer a callback to arrange the visit.",
+        }
+    if p.availability in ("sold_out", "on_hold"):
+        return {
+            "status": "unavailable",
+            "message": "This property is not available now.",
+            "instruction": "Offer similar properties instead.",
+        }
+    proj = p.project
+    slots = await visits.open_slots(ctx.db, proj, day_hint=a.get("preferred_day"))
+    return {
+        "status": "ok",
+        "property": p.name,
+        "slots": [{"slot_id": str(s.id), "time": visits.label(s.starts_at, p.city)} for s in slots],
+        "note": "Times are local to the property. Visits are confirmed by the team.",
+    }
+
+
+@tool(
+    "book_site_visit",
+    "Book a site visit request for the slot the caller chose. Needs their name and a phone "
+    "number. The team confirms it; say it is requested, not confirmed.",
+    {"property_id": S, "slot_id": S, "name": S, "phone": S, "notes": S},
+    ["property_id", "slot_id"],
+)
+async def book_site_visit(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    if a.get("name"):
+        lead.full_name = str(a["name"]).strip()[:120]
+    if a.get("phone"):
+        lead.phone = re.sub(r"[^\d+]", "", str(a["phone"]))[:20] or lead.phone
+    missing = [x for x, v in (("name", lead.full_name), ("phone", lead.phone)) if not v]
+    if missing:
+        return {
+            "status": "needs",
+            "missing": missing,
+            "message": f"Ask for their {' and '.join(missing)} first, then book again.",
+        }
+    p = await _property(ctx.db, a.get("property_id"))
+    if p is None:
+        return {"status": "unavailable", "message": "Unknown property."}
+    try:
+        slot_id = uuid.UUID(str(a.get("slot_id")))
+        visit = await visits.book(
+            ctx.db,
+            lead,
+            p,
+            slot_id,
+            actor=ctx.actor,
+            notes=a.get("notes"),
+            data_source=ctx.call.data_source,
+        )
+    except (ValueError, visits.VisitError) as exc:
+        msg = str(exc) if isinstance(exc, visits.VisitError) else "That slot id is not valid"
+        return {
+            "status": "unavailable",
+            "message": msg,
+            "instruction": "Call get_visit_slots again and offer other times.",
+        }
+    await crm.rescore(ctx.db, lead)
+    agent = await ctx.db.get(TeamMember, visit.assigned_to) if visit.assigned_to else None
+    return {
+        "status": "ok",
+        "visit": "requested",
+        "property": p.name,
+        "time": visits.label(visit.scheduled_at, p.city),
+        "agent": agent.full_name if agent else "a member of the sales team",
+        "say": "The visit is requested; the team will confirm it shortly.",
+    }
+
+
+@tool(
+    "change_site_visit",
+    "Reschedule, cancel or read back this caller's own site visit.",
+    {"action": S | {"enum": ["details", "reschedule", "cancel"]}, "property_id": S, "slot_id": S},
+    ["action"],
+)
+async def change_site_visit(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    q = (
+        select(SiteVisit)
+        .where(
+            SiteVisit.lead_id == lead.id,
+            SiteVisit.status.in_(["requested", "confirmed", "rescheduled"]),
+        )
+        .order_by(SiteVisit.scheduled_at)
+    )
+    prop = await _property(ctx.db, a.get("property_id"))
+    if prop:
+        q = q.where(SiteVisit.property_id == prop.id)
+    visit = await ctx.db.scalar(q.limit(1))
+    if visit is None:
+        return {"status": "none", "message": "This caller has no upcoming visit."}
+    p = visit.property
+    city = p.city if p else None
+    if a.get("action") == "details":
+        return {
+            "status": "ok",
+            "property": p.name if p else None,
+            "time": visits.label(visit.scheduled_at, city),
+            "state": visit.status,
+        }
+    if a.get("action") == "cancel":
+        await visits.set_status(ctx.db, visit, "cancelled", actor=ctx.actor)
+        return {"status": "ok", "cancelled": True, "property": p.name if p else None}
+    if not a.get("slot_id"):
+        return {"status": "needs", "message": "Get new times with get_visit_slots first."}
+    try:
+        await visits.reschedule(ctx.db, visit, p, uuid.UUID(str(a["slot_id"])), actor=ctx.actor)
+    except (ValueError, visits.VisitError):
+        return {"status": "unavailable", "message": "That time is not available."}
+    return {
+        "status": "ok",
+        "property": p.name,
+        "time": visits.label(visit.scheduled_at, city),
+        "say": "The new time is requested; the team will confirm.",
+    }
+
+
+@tool(
+    "request_callback",
+    "Arrange for a salesperson to call the caller back at a time they prefer. Needs a phone "
+    "number (ask for it on web calls).",
+    {"preferred_time": S, "phone": S, "name": S, "reason": S},
+    ["preferred_time"],
+)
+async def request_callback(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    if a.get("name"):
+        lead.full_name = str(a["name"]).strip()[:120]
+    if a.get("phone"):
+        lead.phone = re.sub(r"[^\d+]", "", str(a["phone"]))[:20] or lead.phone
+    if not lead.phone:
+        return {
+            "status": "needs",
+            "missing": ["phone"],
+            "message": "Ask which number the team should call.",
+        }
+    await crm.assign(ctx.db, lead)
+    await crm.add_follow_up(
+        ctx.db,
+        lead,
+        "callback",
+        preferred_time=str(a.get("preferred_time") or "")[:120],
+        note=a.get("reason"),
+        due_at=datetime.now(UTC) + timedelta(hours=4),
+        created_by=ctx.actor,
+    )
+    await crm.advance(ctx.db, lead, "follow_up", actor=ctx.actor)
+    lead.next_action = f"Call back: {a.get('preferred_time')}"
+    return {
+        "status": "ok",
+        "callback": "requested",
+        "when": a.get("preferred_time"),
+        "say": "A member of the team will call back; never promise an exact minute.",
+    }
+
+
+@tool(
+    "create_follow_up",
+    "Create a follow-up task when the caller wants details or a shortlist sent, or to be "
+    "contacted later. Nothing is sent automatically: the team sends it.",
+    {
+        "kind": S | {"enum": ["follow_up", "send_details", "send_shortlist"]},
+        "note": S,
+        "property_ids": SL,
+        "when": S,
+    },
+    ["kind"],
+)
+async def create_follow_up(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    kind = (
+        a.get("kind")
+        if a.get("kind") in ("follow_up", "send_details", "send_shortlist")
+        else "follow_up"
+    )
+    names = []
+    for ref in a.get("property_ids") or []:
+        p = await _property(ctx.db, ref)
+        if p:
+            names.append(p.name)
+            await crm.link_property(ctx.db, lead, p.id, "favourite")
+    await crm.assign(ctx.db, lead)
+    note = "; ".join(x for x in [a.get("note"), ", ".join(names)] if x) or None
+    await crm.add_follow_up(
+        ctx.db,
+        lead,
+        kind,
+        note=note,
+        preferred_time=a.get("when"),
+        due_at=datetime.now(UTC) + timedelta(days=1),
+        created_by=ctx.actor,
+    )
+    await crm.advance(ctx.db, lead, "follow_up", actor=ctx.actor)
+    contact = "phone" if lead.phone else ("email" if lead.email else None)
+    return {
+        "status": "ok",
+        "task": kind,
+        "properties": names,
+        "say": "The team will send it"
+        + (f" by {contact}." if contact else "; ask how they would like to receive it."),
+        "not_sent_yet": True,
+    }
+
+
+@tool(
+    "transfer_to_human",
+    "Use when the caller asks for a person, is upset, asks a legal or loan-approval question, "
+    "or you cannot help. Says whether a live transfer is possible; otherwise books a callback.",
+    {"reason": S},
+    ["reason"],
+)
+async def transfer_to_human(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    s = get_settings()
+    await crm.event(ctx.db, lead, "note", f"Asked for a person: {a.get('reason')}", actor=ctx.actor)
+    if s.human_transfer_number and not s.demo_mode and ctx.call.channel == "phone":
+        return {
+            "status": "ok",
+            "transfer_allowed": True,
+            "instruction": "Tell them you are connecting them, then use transferCall.",
+        }
+    await crm.assign(ctx.db, lead)
+    await crm.add_follow_up(
+        ctx.db,
+        lead,
+        "callback",
+        note=f"Wants a person: {a.get('reason')}",
+        due_at=datetime.now(UTC) + timedelta(hours=2),
+        created_by=ctx.actor,
+    )
+    return {
+        "status": "ok",
+        "transfer_allowed": False,
+        "instruction": "Explain a salesperson will call them back soon. "
+        + ("Ask for the best number." if not lead.phone else ""),
+    }
+
+
+@tool(
+    "get_faq_answer",
+    "Approved answers to common questions (booking process, documents, home loans, visit "
+    "rules, the company). Not for prices, offers or availability.",
+    {"question": S},
+    ["question"],
+)
+async def get_faq_answer(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    q = str(a.get("question") or "").lower()
+    row = await ctx.db.get(Setting, "faqs")
+    faqs = row.value if row and isinstance(row.value, list) else []
+    words = {w for w in re.findall(r"[a-z]{3,}", q)} - {
+        "the",
+        "and",
+        "what",
+        "how",
+        "can",
+        "you",
+        "does",
+        "are",
+        "for",
+        "with",
+    }
+    best, best_hits = None, 0
+    for f in faqs:
+        hits = len(
+            words
+            & set(
+                re.findall(r"[a-z]{3,}", (f["q"] + " " + " ".join(f.get("keywords", []))).lower())
+            )
+        )
+        if hits > best_hits:
+            best, best_hits = f, hits
+    if best is None:
+        return {"status": "unavailable", "instruction": CONFIRM}
+    return {"status": "ok", "answer": best["a"]}
+
+
+# Vapi's own tools (no handler here): hang up, and a live transfer when a number is configured.
+NATIVE_END_CALL = {"type": "endCall"}
+
+
+def currencies() -> list[str]:
+    return sorted(USD_RATES)
