@@ -133,7 +133,18 @@ SEARCH_PROPS = {
 }
 
 
-async def _property(db: AsyncSession, ref: Any) -> Property | None:
+PID = {
+    "type": "string",
+    "description": "The property_id from a search or recommendation result, e.g. EST-IN-KOL-0012",
+}
+
+
+async def _property(
+    db: AsyncSession, ref: Any, lead_id: uuid.UUID | None = None
+) -> Property | None:
+    """Find a property from whatever the model passes: an id, a code, or a spoken name such as
+    "Skylark Gardens unit A906 in New Town". Names are matched against the properties already
+    discussed with this caller first, so a loosely worded name still finds the right home."""
     if not ref:
         return None
     ref = str(ref).strip()
@@ -141,12 +152,39 @@ async def _property(db: AsyncSession, ref: Any) -> Property | None:
         return await db.get(Property, uuid.UUID(ref))
     except ValueError:
         pass
-    p = await db.scalar(select(Property).where(Property.property_code == ref.upper()))
+    code = re.search(r"EST-[A-Z]{2}-[A-Z]{3}-\d{4}", ref.upper())
+    if code:
+        p = await db.scalar(select(Property).where(Property.property_code == code[0]))
+        if p:
+            return p
+    # The voice hears names as "Skylark Gardens unit A 508"; the data says "A-0508".
+    ref = re.sub(
+        r"\bunit ([A-Za-z]) ?-?(\d+)", lambda m: f"{m[1].upper()}-{m[2].zfill(4)}", ref, flags=re.I
+    )
+    p = await db.scalar(select(Property).where(Property.name.ilike(f"%{ref}%")).limit(1))
     if p:
         return p
-    # The voice hears names as "Skylark Gardens unit A 508"; the data says "A-0508".
-    ref = re.sub(r"\bunit ([A-Za-z]) ?(\d+)", lambda m: f"{m[1].upper()}-{m[2].zfill(4)}", ref)
-    return await db.scalar(select(Property).where(Property.name.ilike(f"%{ref}%")).limit(1))
+    words = set(re.findall(r"[a-z0-9-]{2,}", ref.lower()))
+    candidates: list[Property] = []
+    if lead_id:
+        candidates = list(
+            await db.scalars(
+                select(Property)
+                .join(LeadProperty, LeadProperty.property_id == Property.id)
+                .where(LeadProperty.lead_id == lead_id)
+            )
+        )
+    unit = re.search(r"\b[A-Z]-\d{4}\b", ref)
+    if unit:
+        candidates += list(
+            await db.scalars(select(Property).where(Property.name.ilike(f"%{unit[0]}%")).limit(20))
+        )
+
+    def overlap(x: Property) -> int:
+        return len(words & set(re.findall(r"[a-z0-9-]{2,}", x.name.lower())))
+
+    best = max(candidates, key=overlap, default=None)
+    return best if best is not None and overlap(best) >= 2 else None
 
 
 def _merge_search_args(lead: Lead, a: dict[str, Any]) -> list[str]:
@@ -267,7 +305,7 @@ async def recommend_properties(ctx: ToolContext, a: dict[str, Any]) -> dict[str,
     _merge_search_args(lead, a)
     exclude = []
     for ref in a.get("exclude_property_ids") or []:
-        p = await _property(ctx.db, ref)
+        p = await _property(ctx.db, ref, ctx.call.lead_id)
         if p:
             exclude.append(p.id)
     out = await engine.recommend(ctx.db, crm.buyer_of(lead), exclude=exclude)
@@ -312,7 +350,7 @@ async def compare_properties(ctx: ToolContext, a: dict[str, Any]) -> dict[str, A
     lead = await ctx.lead()
     props = []
     for ref in (a.get("property_ids") or [])[:3]:
-        p = await _property(ctx.db, ref)
+        p = await _property(ctx.db, ref, ctx.call.lead_id)
         if p and p.id not in {x.id for x in props}:
             props.append(p)
     if len(props) < 2:
@@ -346,7 +384,7 @@ async def compare_properties(ctx: ToolContext, a: dict[str, Any]) -> dict[str, A
 )
 async def get_property_details(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     lead = await ctx.lead()
-    p = await _property(ctx.db, a.get("property_id"))
+    p = await _property(ctx.db, a.get("property_id"), ctx.call.lead_id)
     if p is None:
         return {
             "status": "unavailable",
@@ -527,7 +565,7 @@ def months_from(text: str) -> int | None:
         "kind": S | {"enum": sorted(vocab.INSIGHT_KINDS)},
         "category": S,
         "detail": S,
-        "property_id": S,
+        "property_id": PID,
     },
     ["kind", "detail"],
 )
@@ -540,7 +578,7 @@ async def record_insight(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     allowed = vocab.OBJECTION_CATEGORIES if kind == "objection" else vocab.SIGNAL_CATEGORIES
     if category not in allowed:
         category = "other"
-    prop = await _property(ctx.db, a.get("property_id"))
+    prop = await _property(ctx.db, a.get("property_id"), ctx.call.lead_id)
     await crm.event(
         ctx.db,
         lead,
@@ -613,17 +651,18 @@ async def qualify_buyer(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     "get_visit_slots",
     "Available site-visit times for a property (next two weeks). Offer two or three times "
     "and use the slot_id of the one the caller picks.",
-    {"property_id": S, "preferred_day": S | {"description": "e.g. Saturday, weekend, morning"}},
+    {"property_id": PID, "preferred_day": S | {"description": "e.g. Saturday, weekend, morning"}},
     ["property_id"],
 )
 async def get_visit_slots(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     await ctx.lead()
-    p = await _property(ctx.db, a.get("property_id"))
+    p = await _property(ctx.db, a.get("property_id"), ctx.call.lead_id)
     if p is None or p.project_id is None:
         return {
             "status": "unavailable",
-            "message": "No visit times for that property.",
-            "instruction": "Offer a callback to arrange the visit.",
+            "message": "I couldn't identify that property.",
+            "instruction": "Call again with the property_id from the recommendation "
+            "(e.g. EST-IN-KOL-0012). If it still fails, offer a callback to arrange the visit.",
         }
     if p.availability in ("sold_out", "on_hold"):
         return {
@@ -645,7 +684,7 @@ async def get_visit_slots(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]
     "book_site_visit",
     "Book a site visit request for the slot the caller chose. Needs their name and a phone "
     "number. The team confirms it; say it is requested, not confirmed.",
-    {"property_id": S, "slot_id": S, "name": S, "phone": S, "notes": S},
+    {"property_id": PID, "slot_id": S, "name": S, "phone": S, "notes": S},
     ["property_id", "slot_id"],
 )
 async def book_site_visit(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
@@ -661,7 +700,7 @@ async def book_site_visit(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]
             "missing": missing,
             "message": f"Ask for their {' and '.join(missing)} first, then book again.",
         }
-    p = await _property(ctx.db, a.get("property_id"))
+    p = await _property(ctx.db, a.get("property_id"), ctx.call.lead_id)
     if p is None:
         return {"status": "unavailable", "message": "Unknown property."}
     try:
@@ -697,7 +736,7 @@ async def book_site_visit(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]
 @tool(
     "change_site_visit",
     "Reschedule, cancel or read back this caller's own site visit.",
-    {"action": S | {"enum": ["details", "reschedule", "cancel"]}, "property_id": S, "slot_id": S},
+    {"action": S | {"enum": ["details", "reschedule", "cancel"]}, "property_id": PID, "slot_id": S},
     ["action"],
 )
 async def change_site_visit(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
@@ -710,7 +749,7 @@ async def change_site_visit(ctx: ToolContext, a: dict[str, Any]) -> dict[str, An
         )
         .order_by(SiteVisit.scheduled_at)
     )
-    prop = await _property(ctx.db, a.get("property_id"))
+    prop = await _property(ctx.db, a.get("property_id"), ctx.call.lead_id)
     if prop:
         q = q.where(SiteVisit.property_id == prop.id)
     visit = await ctx.db.scalar(q.limit(1))
@@ -802,7 +841,7 @@ async def create_follow_up(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any
     )
     names = []
     for ref in a.get("property_ids") or []:
-        p = await _property(ctx.db, ref)
+        p = await _property(ctx.db, ref, ctx.call.lead_id)
         if p:
             names.append(p.name)
             await crm.link_property(ctx.db, lead, p.id, "favourite")

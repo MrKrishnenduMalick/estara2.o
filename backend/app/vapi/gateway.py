@@ -153,9 +153,49 @@ def _jsonable(v: Any) -> Any:
     return v
 
 
+# Dropped first, in this order, when a result is too long for a voice agent to use quickly.
+_LESS_IMPORTANT = ("compared_to_others", "talking_point", "budget_rule", "cap_text",
+                   "advantages", "amenities", "connectivity", "landmarks", "note")
+
+
+def _without(v: Any, key: str) -> Any:
+    if isinstance(v, dict):
+        return {k: _without(x, key) for k, x in v.items() if k != key}
+    if isinstance(v, list):
+        return [_without(x, key) for x in v]
+    return v
+
+
+def _shorter_lists(v: Any, n: int) -> Any:
+    if isinstance(v, dict):
+        return {k: _shorter_lists(x, n) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_shorter_lists(x, n) for x in v[:n]]
+    return v
+
+
 def encode(result: dict[str, Any]) -> str:
-    text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-    return text if len(text) <= MAX_RESULT_CHARS else text[: MAX_RESULT_CHARS - 20] + '..."}'
+    """Always valid JSON, at most MAX_RESULT_CHARS: less important fields go first, then lists
+    get shorter. (Cutting the text instead would hand the agent broken JSON.)"""
+
+    def dump(v: Any) -> str:
+        return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+
+    text = dump(result)
+    for key in _LESS_IMPORTANT:
+        if len(text) <= MAX_RESULT_CHARS:
+            return text
+        result = _without(result, key)
+        text = dump(result)
+    for n in (3, 2, 1):
+        if len(text) <= MAX_RESULT_CHARS:
+            return text
+        result = _shorter_lists(result, n)
+        text = dump(result)
+    if len(text) <= MAX_RESULT_CHARS:
+        return text
+    return dump({"status": result.get("status", "error"),
+                 "message": "The answer was too long; ask the caller to narrow it down."})
 
 
 @router.post("/tools", dependencies=[Depends(authorised)])

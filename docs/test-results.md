@@ -12,7 +12,7 @@ services were **not** tested here, because they need your accounts. See the bott
 
 | Check | Result |
 | --- | --- |
-| Backend tests (`pytest`) | **47 passed**, 0 failed (after the live-call fixes) |
+| Backend tests (`pytest`) | **48 passed**, 0 failed (after the live-call fixes) |
 | Backend lint (`ruff check app tests`) | passed |
 | Dataset validator (`dataset/validate.py`) | **PASS**: 1,182 records, 0 invalid, 0 duplicate IDs, records or descriptions |
 | Website type check (`tsc --noEmit`) | passed |
@@ -134,3 +134,14 @@ all fixed in prompt v2 with 2 new tests:
 - Unit codes like "A-0508" were read aloud badly; they are now spoken as "unit A 508".
 - There were too many tool calls during discovery (one per answer), causing repeated "hold on"
   pauses; answers are now saved in batches and Priya searches sooner.
+
+## Second live voice call (29 November 2026)
+
+The 3 BHK apartment at ₹1.05 Cr was found, and the unit name was read correctly. Fixed in v3:
+
+- **Visit slots not found.** The model asked for slots for "Skylark Gardens unit A906 in
+  Newtown", a loose spoken name. Property lookup now matches against the homes already
+  discussed with the caller, and the tool descriptions ask for the property_id.
+- **Long tool answers were cut mid-JSON.** They are now trimmed field by field and stay valid.
+- **"1 crore" was heard as "1 year".** Priya now confirms once ("is that 1 crore rupees?")
+  instead of looping.

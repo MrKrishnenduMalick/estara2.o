@@ -411,7 +411,8 @@
             "type": "string"
           },
           "property_id": {
-            "type": "string"
+            "type": "string",
+            "description": "The property_id from a search or recommendation result, e.g. EST-IN-KOL-0012"
           }
         },
         "required": [
@@ -452,7 +453,8 @@
         "type": "object",
         "properties": {
           "property_id": {
-            "type": "string"
+            "type": "string",
+            "description": "The property_id from a search or recommendation result, e.g. EST-IN-KOL-0012"
           },
           "preferred_day": {
             "type": "string",
@@ -479,7 +481,8 @@
         "type": "object",
         "properties": {
           "property_id": {
-            "type": "string"
+            "type": "string",
+            "description": "The property_id from a search or recommendation result, e.g. EST-IN-KOL-0012"
           },
           "slot_id": {
             "type": "string"
@@ -523,7 +526,8 @@
             ]
           },
           "property_id": {
-            "type": "string"
+            "type": "string",
+            "description": "The property_id from a search or recommendation result, e.g. EST-IN-KOL-0012"
           },
           "slot_id": {
             "type": "string"

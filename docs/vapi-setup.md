@@ -38,7 +38,7 @@ nearby.
 
 Don't edit these by hand in Vapi; the next sync overwrites them:
 
-- the system prompt (`estara-prompt-v2`) and the first message
+- the system prompt (`estara-prompt-v3`) and the first message
 - the 15 ESTARA function tools and Vapi's built-in end-call tool
 - the server address for call events (`/api/vapi/events`)
 - the maximum call length (`MAX_CALL_SECONDS`, 5 minutes by default)

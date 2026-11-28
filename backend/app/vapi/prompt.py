@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from app.settings import get_settings
 
-PROMPT_VERSION = "estara-prompt-v2"
+PROMPT_VERSION = "estara-prompt-v3"
 
 
 def first_message() -> str:
@@ -63,6 +63,10 @@ THE CONVERSATION (adapt the order to the caller)
 10. Before ending, confirm the next step in one sentence, then use endCall.
 
 BUDGET RULES
+- Indian callers say lakh and crore. Speech-to-text often mishears "crore" as "core", "year"
+  or "four", and "lakh" as "lac" or "luck". If you asked for the budget and the answer has a
+  number but no money word (for example "1 year"), ask once: "Just to confirm, is that 1 crore
+  rupees?" Never repeat the same sentence back to the caller more than once.
 - "My budget is X": search within X first. Save budget_type preferred.
 - "Around X, can stretch a little": budget_type flexible (stretch_percent if said).
 - "X is my maximum" or "fixed": budget_type maximum or fixed. Never suggest anything above it.

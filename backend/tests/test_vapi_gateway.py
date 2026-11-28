@@ -2,11 +2,12 @@
 sales conversation through the tools, caller isolation, end-of-call summary."""
 
 import json
+import re
 
 from conftest import VAPI, vapi_message
 from sqlalchemy import func, select
 
-from app.models import Call, CallSummary, FollowUp, Lead, SiteVisit, ToolCall
+from app.models import Call, CallSummary, FollowUp, Lead, Property, SiteVisit, ToolCall
 
 URL = "/api/vapi/tools"
 
@@ -223,3 +224,30 @@ async def test_ai_never_books_without_name_and_phone(client, seeded) -> None:  #
         )
     )
     assert r["status"] == "needs" and set(r["missing"]) == {"name", "phone"}
+
+
+async def test_loosely_spoken_property_names_are_found(client, seeded) -> None:  # noqa: ANN001
+    """From a live call: the model asked for visit slots for "Skylark Gardens unit A906 in
+    Newtown" (the spoken name plus extra words) and got nothing back."""
+    rec = result(
+        await client.post(
+            URL,
+            json=vapi_message(
+                "call-n", ("n1", "recommend_properties", {"city": "Kolkata", "bedrooms": 3})
+            ),
+            headers=VAPI,
+        )
+    )
+    first = rec["results"][0]
+    p = await seeded.scalar(select(Property).where(Property.property_code == first["property_id"]))
+    # "Skylark Gardens unit A 906, 3 BHK apartment" -> "Skylark Gardens unit A906 in New Town"
+    loose = re.sub(r"unit (\w) ", r"unit \1", first["name"].split(",")[0]) + f" in {p.locality}"
+    slots = result(
+        await client.post(
+            URL,
+            json=vapi_message("call-n", ("n2", "get_visit_slots", {"property_id": loose})),
+            headers=VAPI,
+        )
+    )
+    assert slots["status"] == "ok", (loose, slots)
+    assert slots["slots"]
