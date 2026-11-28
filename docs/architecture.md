@@ -1,0 +1,69 @@
+# Architecture
+
+```
+ Buyer's browser ──▶ estara-web (static Next.js on Render)
+   │  website, "Talk to Priya", staff dashboard (sign-in token in the Authorization header)
+   │
+   ├── simulated call ──▶ estara-api /api/public/sim/*  ─┐
+   └── live voice (Vapi Web SDK, public key) ──▶ Vapi ──▶ │ /api/vapi/tools  (Bearer secret)
+                                                 Vapi ──▶ │ /api/vapi/events (status, end-of-call)
+ Staff ──▶ estara-web ──▶ estara-api /api/*  (JWT + role permissions)
+                                                          ▼
+                     estara-api (FastAPI on Render): tool handlers, rules, CRM, importer
+                                                          ▼
+                     Supabase PostgreSQL 16 (21 tables) + pg_cron (ping, demo reset)
+```
+
+**One set of tools, two front ends.** A live Vapi call and the simulated call both go through
+`run_tool()` in `app/vapi/gateway.py`, which runs the same 15 handlers in `app/vapi/tools.py`:
+
+- Vapi is driven by a language model.
+- The simulated call is driven by a small rule-based understanding step (`app/sim/engine.py`).
+- Either way, the facts, scoring, visit booking and summaries are identical, and every tool call is
+  stored (`tool_calls`) with its arguments, result and timing.
+
+**Backend modules (`backend/app/`)**
+
+| Module | Job |
+| --- | --- |
+| `properties/engine.py` | Search filters, buyer budget rules, recommendation with labels ("Best within budget", "Best for a family", …), relaxation steps, comparison with winners |
+| `money.py`, `parsing.py` | Prices in each currency, lakh/crore wording, approximate USD; reading "85 lakh", "£650k" |
+| `crm/` | Buyer preferences, explainable score (HOT ≥ 70, WARM ≥ 40), forward-only stage changes, assignment by city then by load, call summary |
+| `visits/service.py` | Slots per project (Mon–Sat, 10:00/12:00/15:00/17:00 local, 2 per slot, 14 days), booking with row locks, reschedule, status changes |
+| `vapi/` | Tool definitions and handlers, gateway (secret check, idempotency per call and tool-call ID), prompt, sync/verify/test against Vapi's API |
+| `imports/` | Field aliases and auto-mapping, preview with diff, background commit in chunks |
+| `routers/` | HTTP routes; every staff route declares a permission (a test fails if one doesn't) |
+| `demo/seed.py` | Roles, demo team, FAQs, dataset import, 40 demo leads with calls, visits and tasks; reset |
+
+**Data model (21 tables):**
+
+- staff: roles, team_members
+- listings: developers, projects, properties, property_media
+- imports: import_batches, import_rows
+- CRM: leads, buyer_preferences, lead_events, lead_properties, follow_ups
+- calls: calls, call_summaries, tool_calls
+- visits: visit_slots, site_visits
+- system: settings, audit_log, vapi_tools
+
+Every lead, call and visit row records `data_source` (`demo` or `client`). A demo reset deletes
+only the `demo` rows.
+
+**Security**
+
+- Passwords are hashed with argon2. Tokens are signed JWTs that expire after 12 hours.
+- Sign-in is rate-limited by IP address and by email.
+- Each role has its own list of permissions.
+- CORS allows only the listed origins. Security headers are on both services.
+- Vapi tool calls need the Bearer secret.
+- Public endpoints are rate-limited, and live voice has daily and per-visitor caps.
+- The audit log records sign-ins, imports, settings changes, visit confirmations, tool syncs
+  and resets.
+- Secrets live only in Render's environment or your local `.env`.
+
+**Why these choices**
+
+- **ESTARA's own sign-in, not Supabase Auth.** The API holds every rule. That keeps one place to
+  check permissions and lets the database move to any PostgreSQL later.
+- **A static website.** It is free, fast, needs no server and can't leak server secrets.
+- **The simulated call.** It keeps the demo working with no microphone, no Vapi credit and no
+  network voice.

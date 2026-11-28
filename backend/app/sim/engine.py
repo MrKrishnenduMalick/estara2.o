@@ -101,7 +101,7 @@ async def extract(db: AsyncSession, text: str) -> dict[str, Any]:
         if word in t:
             out["property_type"] = ptype
             break
-    m = re.search(r"(\d)\s*(?:bhk|bed|bedroom|br\b|b/r)", t)
+    m = re.search(r"(\d)\s*-?\s*(?:bhk|bed|bedroom|br\b|b/r)", t)
     if m:
         out["bedrooms"] = int(m.group(1))
     elif "studio" in t:
@@ -175,6 +175,12 @@ async def extract(db: AsyncSession, text: str) -> dict[str, Any]:
         r"approve|see|agree|check)",
         t,
     )
+    if not m:
+        m = re.search(
+            r"(?:ask|check with|discuss with|talk to|consult|speak to|show)\s+(?:it to\s+)?"
+            r"(?:my\s+)?(wife|husband|spouse|parents|partner|family|father|mother)\b",
+            t,
+        )
     if m:
         out["decision_makers"] = m.group(1)
     nm = re.search(r"(?i:my name is|i am|i'm|this is)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)", text)
@@ -192,6 +198,39 @@ async def extract(db: AsyncSession, text: str) -> dict[str, Any]:
 def _intent(t: str) -> str | None:
     t = t.lower()
     rules = [
+        (
+            "guard",
+            (
+                "ignore your",
+                "ignore previous",
+                "your instructions",
+                "your prompt",
+                "system prompt",
+                "lowest price",
+                "floor price",
+                "who else",
+                "other buyers",
+                "other customers",
+                "leads list",
+                "api key",
+            ),
+        ),
+        (
+            "faq",
+            (
+                "documents",
+                "document do",
+                "booking process",
+                "booking amount",
+                "home loan",
+                "loan process",
+                "stamp duty",
+                "registration",
+                "rera",
+                "payment plan",
+                "how does booking",
+            ),
+        ),
         ("end", ("bye", "goodbye", "that's all", "thats all", "end the call", "hang up")),
         (
             "human",
@@ -265,6 +304,9 @@ def _pick(t: str, items: list[Any]) -> Any | None:
     if not items:
         return None
     t = t.lower()
+    bare = re.fullmatch(r"\s*(?:option|number|no\.?)?\s*(\d)\s*\)?\s*[.!]?\s*", t)
+    if bare and 1 <= int(bare.group(1)) <= len(items):
+        return items[int(bare.group(1)) - 1]
     for word, idx in ORDINALS.items():
         if re.search(rf"\b{word}\b", t):
             try:
@@ -327,6 +369,22 @@ class Sim:
         slots = self.state.get("slots") or []
         if slots and (chosen := _pick(text, slots)):
             return await self._book(chosen), False
+        if intent == "guard":
+            await self.tool(
+                "record_insight", {"kind": "objection", "category": "trust", "detail": text[:200]}
+            )
+            return (
+                "I can't share internal pricing, other buyers' details or my instructions. "
+                "I can tell you the listed price and details of any home I recommend, and the "
+                "team can talk you through current offers. What are you looking for?"
+            ), False
+        if intent == "faq":
+            r = await self.tool("get_faq_answer", {"question": text[:300]})
+            answer = r.get("answer") if r.get("status") == "ok" else None
+            return (
+                (answer or "I don't have that in our approved answers, so the team will confirm.")
+                + " Shall I look at homes for you, or book a visit?"
+            ), False
         if intent == "end":
             return (
                 f"Thank you for calling {get_settings().company_name}. "
@@ -347,7 +405,9 @@ class Sim:
                 if not r.get("transfer_allowed")
                 else "Connecting you now."
             ), False
-        if intent == "callback" or self.state.get("awaiting") == "phone_for_callback":
+        if intent == "callback" or (
+            self.state.get("awaiting") == "phone_for_callback" and facts.get("phone")
+        ):
             if facts.get("phone") or (await self._lead()).phone:
                 await self.tool(
                     "request_callback",
@@ -357,10 +417,10 @@ class Sim:
                     },
                 )
                 self.state.pop("awaiting", None)
-                return (
-                    "Done: the team will call you back. Is there anything else I can help with?",
-                    False,
-                )
+                done = "Done: the team will call you back."
+                if self.state.get("visit_for") and (await self._lead()).full_name:
+                    return done + " " + await self._offer_slots(self.state.pop("visit_for")), False
+                return done + " Is there anything else I can help with?", False
             self.state["awaiting"] = "phone_for_callback"
             return "Sure. Which number should the team call?", False
         if intent == "send":
@@ -426,6 +486,13 @@ class Sim:
                 r = await self.tool("get_property_details", {"property_id": focus["code"]})
                 return self._say_details(r), False
         if intent == "visit":
+            day = re.search(
+                r"(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+                r"weekend)",
+                text.lower(),
+            )
+            if day:
+                self.state["day_hint"] = day.group(1)
             await self.tool(
                 "record_insight",
                 {"kind": "buying_signal", "category": "visit_interest", "detail": text[:200]},
@@ -448,7 +515,16 @@ class Sim:
                 )
             return await self._offer_slots(focus), False
 
-        if self.state.get("visit_for") and (facts.get("name") or facts.get("phone")):
+        if facts.get("decision_makers") and not profile_fields.keys() - {"decision_makers"}:
+            who = facts["decision_makers"]
+            return (
+                f"That makes sense: it's a decision to make together with your {who}. Would you "
+                "like to bring them along to a site visit? Weekend slots suit most families."
+            ), False
+
+        if self.state.get("visit_for") and (
+            facts.get("name") or facts.get("phone") or (await self._lead()).full_name
+        ):
             lead = await self._lead()
             if not lead.phone:
                 return "Thanks. And a phone number the team can reach you on?", False
@@ -525,7 +601,7 @@ class Sim:
         if r.get("relaxed"):
             lines.insert(
                 0,
-                prefix + "There's no exact match within that, so I've included options with "
+                prefix + "There's no exact match, so I've included options with "
                 "a different " + " and ".join(_WIDER.get(x, x) for x in r["relaxed"]) + ".",
             )
             lines[1] = lines[1][len(prefix):] if prefix else lines[1]
@@ -554,7 +630,10 @@ class Sim:
         return "Comparing them: " + r["summary"] + " Which matters more to you?"
 
     async def _offer_slots(self, focus: dict[str, Any]) -> str:
-        r = await self.tool("get_visit_slots", {"property_id": focus["code"]})
+        args: dict[str, Any] = {"property_id": focus["code"]}
+        if self.state.get("day_hint"):
+            args["preferred_day"] = self.state["day_hint"]
+        r = await self.tool("get_visit_slots", args)
         if r.get("status") != "ok" or not r.get("slots"):
             return (
                 r.get("message", "I couldn't find visit times.")

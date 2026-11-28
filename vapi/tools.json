@@ -1,0 +1,661 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "search_properties",
+      "description": "Search available properties in the database. Use whenever the caller gives or changes what they want (location, type, bedrooms, budget). Returns up to 5 matches with ready-to-say facts. Never describe a property that is not in the results.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "city": {
+            "type": "string",
+            "description": "City, e.g. Kolkata, Dubai, London"
+          },
+          "locality": {
+            "type": "string",
+            "description": "Neighbourhood or area, e.g. New Town, Dubai Marina"
+          },
+          "country": {
+            "type": "string"
+          },
+          "property_type": {
+            "type": "string",
+            "enum": [
+              "apartment",
+              "duplex",
+              "flat",
+              "independent_house",
+              "investment_unit",
+              "luxury_apartment",
+              "mixed_use",
+              "office",
+              "penthouse",
+              "plot",
+              "retail",
+              "studio",
+              "townhouse",
+              "villa"
+            ]
+          },
+          "listing_type": {
+            "type": "string",
+            "enum": [
+              "sale",
+              "rent"
+            ]
+          },
+          "bedrooms": {
+            "type": "integer"
+          },
+          "budget": {
+            "type": "string",
+            "description": "As the caller said it, e.g. '80 lakh', '2 million dirhams'"
+          },
+          "budget_type": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "flexible",
+              "maximum",
+              "preferred",
+              "undecided"
+            ]
+          },
+          "area_min": {
+            "type": "number"
+          },
+          "amenities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "business_use",
+              "family_home",
+              "investment",
+              "rental_income",
+              "second_home",
+              "self_use"
+            ]
+          },
+          "ready_to_move": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "recommend_properties",
+      "description": "Recommend up to 3 properties for this caller, each labelled (best within budget, best value, best for family, best investment, best location) with why it fits, its limitation and how it differs from the others. Use after you know location and budget or type.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "city": {
+            "type": "string",
+            "description": "City, e.g. Kolkata, Dubai, London"
+          },
+          "locality": {
+            "type": "string",
+            "description": "Neighbourhood or area, e.g. New Town, Dubai Marina"
+          },
+          "country": {
+            "type": "string"
+          },
+          "property_type": {
+            "type": "string",
+            "enum": [
+              "apartment",
+              "duplex",
+              "flat",
+              "independent_house",
+              "investment_unit",
+              "luxury_apartment",
+              "mixed_use",
+              "office",
+              "penthouse",
+              "plot",
+              "retail",
+              "studio",
+              "townhouse",
+              "villa"
+            ]
+          },
+          "listing_type": {
+            "type": "string",
+            "enum": [
+              "sale",
+              "rent"
+            ]
+          },
+          "bedrooms": {
+            "type": "integer"
+          },
+          "budget": {
+            "type": "string",
+            "description": "As the caller said it, e.g. '80 lakh', '2 million dirhams'"
+          },
+          "budget_type": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "flexible",
+              "maximum",
+              "preferred",
+              "undecided"
+            ]
+          },
+          "area_min": {
+            "type": "number"
+          },
+          "amenities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "business_use",
+              "family_home",
+              "investment",
+              "rental_income",
+              "second_home",
+              "self_use"
+            ]
+          },
+          "ready_to_move": {
+            "type": "boolean"
+          },
+          "exclude_property_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": []
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "compare_properties",
+      "description": "Compare 2 or 3 properties on price, space, price per area, location, transit, amenities, readiness and budget fit. Returns which one wins on each point.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "property_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Property ids (e.g. EST-IN-KOL-0012) or names"
+          }
+        },
+        "required": [
+          "property_ids"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_property_details",
+      "description": "Full facts for one property: price, size, status and possession, availability, amenities, connectivity, advantages and limitations. Use before answering detailed questions about a property.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Property id or name from earlier results"
+          }
+        },
+        "required": [
+          "property_id"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_buyer_profile",
+      "description": "What we already know about this caller: their needs, budget, recommended properties and visits. Use at the start of the call and before asking questions, so you never ask twice.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "update_buyer_profile",
+      "description": "Save what the caller tells you about themselves and their needs, as soon as they say it: name, phone, budget and how flexible it is, timeline, purpose, financing, decision makers, family size, preferences.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "locality": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "property_type": {
+            "type": "string",
+            "enum": [
+              "apartment",
+              "duplex",
+              "flat",
+              "independent_house",
+              "investment_unit",
+              "luxury_apartment",
+              "mixed_use",
+              "office",
+              "penthouse",
+              "plot",
+              "retail",
+              "studio",
+              "townhouse",
+              "villa"
+            ]
+          },
+          "listing_type": {
+            "type": "string",
+            "enum": [
+              "sale",
+              "rent"
+            ]
+          },
+          "bedrooms": {
+            "type": "integer"
+          },
+          "budget": {
+            "type": "string",
+            "description": "As said, e.g. '1.2 crore', 'AED 2 million'"
+          },
+          "budget_type": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "flexible",
+              "maximum",
+              "preferred",
+              "undecided"
+            ],
+            "description": "maximum = never above; flexible = can stretch"
+          },
+          "stretch_percent": {
+            "type": "integer"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "business_use",
+              "family_home",
+              "investment",
+              "rental_income",
+              "second_home",
+              "self_use"
+            ]
+          },
+          "timeline": {
+            "type": "string",
+            "description": "When they want to buy, e.g. 'in 3 months'"
+          },
+          "financing": {
+            "type": "string",
+            "enum": [
+              "loan_approved",
+              "loan_needed",
+              "own_funds",
+              "undecided"
+            ]
+          },
+          "decision_makers": {
+            "type": "string"
+          },
+          "decision_makers_involved": {
+            "type": "boolean"
+          },
+          "family_size": {
+            "type": "integer"
+          },
+          "amenities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "site_visit_interest": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "record_insight",
+      "description": "Record an objection, a buying signal or interest in a property, the moment you hear it. Objection categories: price, location, size, amenities, family, not_ready, exploring, trust, information, payment_plan, comparison, visit, investment_returns. Signal categories: visit_interest, availability, payment, possession, decision, urgency, specific_unit.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "buying_signal",
+              "interest",
+              "objection"
+            ]
+          },
+          "category": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "property_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qualify_buyer",
+      "description": "Score this caller HOT, WARM or COLD with the reasons, using fixed rules. Also tells you the most useful thing still unknown, to ask next.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_visit_slots",
+      "description": "Available site-visit times for a property (next two weeks). Offer two or three times and use the slot_id of the one the caller picks.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string"
+          },
+          "preferred_day": {
+            "type": "string",
+            "description": "e.g. Saturday, weekend, morning"
+          }
+        },
+        "required": [
+          "property_id"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "book_site_visit",
+      "description": "Book a site visit request for the slot the caller chose. Needs their name and a phone number. The team confirms it; say it is requested, not confirmed.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string"
+          },
+          "slot_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "property_id",
+          "slot_id"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "change_site_visit",
+      "description": "Reschedule, cancel or read back this caller's own site visit.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "details",
+              "reschedule",
+              "cancel"
+            ]
+          },
+          "property_id": {
+            "type": "string"
+          },
+          "slot_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "request_callback",
+      "description": "Arrange for a salesperson to call the caller back at a time they prefer. Needs a phone number (ask for it on web calls).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "preferred_time": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "preferred_time"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "create_follow_up",
+      "description": "Create a follow-up task when the caller wants details or a shortlist sent, or to be contacted later. Nothing is sent automatically: the team sends it.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "follow_up",
+              "send_details",
+              "send_shortlist"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "property_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "when": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "transfer_to_human",
+      "description": "Use when the caller asks for a person, is upset, asks a legal or loan-approval question, or you cannot help. Says whether a live transfer is possible; otherwise books a callback.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_faq_answer",
+      "description": "Approved answers to common questions (booking process, documents, home loans, visit rules, the company). Not for prices, offers or availability.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ]
+      }
+    },
+    "server": {
+      "url": "<PUBLIC_BASE_URL>/api/vapi/tools",
+      "timeoutSeconds": 20,
+      "credentialId": "<VAPI_CREDENTIAL_ID>"
+    }
+  }
+]

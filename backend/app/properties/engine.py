@@ -384,7 +384,8 @@ def _score(p: Property, b: Buyer, medians: dict) -> tuple[int, list[str], bool]:
         why.append(f"in {p.city}")
     if b.property_types and p.property_type in b.property_types:
         pts += 15
-        why.append(f"a {vocab.TYPE_LABELS.get(p.property_type, '').lower()}")
+        kind = vocab.TYPE_LABELS.get(p.property_type, "").lower()
+        why.append(f"{'an' if kind[:1] in 'aeiou' else 'a'} {kind}")
     if b.bedrooms_min is not None and p.bedrooms is not None:
         if p.bedrooms >= b.bedrooms_min and (
             b.bedrooms_max is None or p.bedrooms <= b.bedrooms_max

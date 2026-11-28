@@ -293,7 +293,8 @@ async def recommend_properties(ctx: ToolContext, a: dict[str, Any]) -> dict[str,
     return {
         "status": status,
         **out,
-        "hint": "Explain the first one in two sentences, mention its limitation honestly, "
+        "hint": "If 'relaxed' is not empty, first say there was no exact match and what was "
+        "widened. Explain the first one in two sentences, mention its limitation honestly, "
         "then ask if they would like to see it in person.",
     }
 
