@@ -976,3 +976,49 @@ NATIVE_END_CALL = {"type": "endCall"}
 
 def currencies() -> list[str]:
     return sorted(USD_RATES)
+
+
+# ----------------------- sales intelligence (backend-controlled decision scenarios)
+from app.sales import intelligence as sales_intelligence  # noqa: E402
+
+
+@tool(
+    "sales_intelligence",
+    "Resolve a buyer's objection or sales situation against ESTARA's interconnected scenario "
+    "library (550 contextual scenarios). Use for objections, hesitation, negotiation, buyer "
+    "questions, interruptions, changing requirements and next-step strategy. Pass the current "
+    "tree state so an interrupted path can be paused and resumed. This returns strategy, not "
+    "property facts; retrieve facts through the appropriate property tool.",
+    {
+        "utterance": S,
+        "category": S | {"enum": ["price_value", "trust_verification", "location_connectivity", "property_features", "availability_possession", "family_lifestyle", "investment", "financing_process", "comparison_decision", "readiness_followup", "conversation_recovery"]},
+        "buyer_context": S | {"enum": ["first_time_buyer", "family_home", "young_professional", "investor", "relocating_buyer"]},
+        "active_tree": S,
+        "active_node": S,
+        "paused_stack": {"type": "array", "items": {"type": "object", "properties": {"tree": S, "node": S, "context": {"type": "object"}}, "required": ["tree", "node"]}},
+        "context": {"type": "object"},
+        "tree_complete": B,
+    },
+    ["utterance"],
+)
+async def sales_intelligence_tool(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    utterance = str(a.get("utterance") or "")[:1000]
+    if a.get("tree_complete"):
+        state = sales_intelligence.resume_state(a.get("paused_stack"))
+        result = {"status": "resumed" if state["resumed"] else "complete", "state": state,
+                  "instruction": "Resume the previous tree at its saved node if one exists."}
+    else:
+        match = sales_intelligence.resolve(utterance, a.get("category"), a.get("buyer_context"))
+        if match.get("status") == "ok":
+            state = sales_intelligence.transition_state(
+                a.get("active_tree"), a.get("active_node"), a.get("paused_stack"),
+                match["category"], match["archetype"], a.get("context") or {},
+            )
+            result = match | {"state": state,
+                "instruction": "Apply the strategy, use factual backend tools as needed, then resume the paused tree when this interruption is resolved. Never fabricate facts."}
+        else:
+            result = match | {"instruction": "Ask one natural clarifying question; do not force a sales response."}
+    await crm.event(ctx.db, lead, "sales_intelligence", json.dumps(result, ensure_ascii=False)[:1800],
+                   actor=ctx.actor, category="decision_tree")
+    return result
