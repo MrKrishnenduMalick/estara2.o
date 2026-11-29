@@ -184,6 +184,14 @@ def resolve(utterance: str, category: str | None = None, buyer_context: str | No
             ranked.append((score, scenario))
     ranked.sort(key=lambda item: (-item[0], item[1]["scenario_id"]))
     scenario = ranked[0][1] if ranked else None
+    if scenario is not None and buyer_context in BUYER_CONTEXTS:
+        scenario = next(
+            (candidate for candidate in SCENARIOS
+             if candidate["category"] == scenario["category"]
+             and candidate["archetype"] == scenario["archetype"]
+             and candidate["buyer_context"] == buyer_context),
+            scenario,
+        )
     if scenario is None and selected_category:
         entries = ARCHETYPES.get(selected_category, [])
         scenario = None
