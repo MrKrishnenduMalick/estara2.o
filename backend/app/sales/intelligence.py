@@ -1,7 +1,7 @@
 """ESTARA real-estate sales decision library.
 
 The library is backend business logic, not another model/API. It creates 600 scenario
-records from 120 objection/question/situation archetypes and five buyer contexts. The
+records from 110 objection/question/situation archetypes and five buyer contexts. The
 scenario resolver is deterministic and returns safe next-action guidance plus a resumable
 tree-stack contract for Vapi to carry between calls.
 """
@@ -149,7 +149,7 @@ ARCHETYPES: dict[str, list[dict[str, Any]]] = {
     ],
 }
 
-# Every archetype is expanded across buyer contexts: 120 x 5 = 600 distinct scenario IDs.
+# Every archetype is expanded across buyer contexts: 110 x 5 = 550 distinct scenario IDs.
 SCENARIOS: list[dict[str, Any]] = []
 for category, entries in ARCHETYPES.items():
     for code, phrases, strategy in entries:
