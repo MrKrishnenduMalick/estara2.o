@@ -9,6 +9,7 @@ per-city rules in markets.py. Not real listings, not valuations."""
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import random
 import sys
@@ -109,6 +110,34 @@ def round_price(value: float, currency: str, monthly: bool) -> int:
     else:
         step = 5_000 if value > 500_000 else 1_000
     return int(round(value / step) * step) or step
+
+
+
+# Approximate city-centre anchors used ONLY to create synthetic demo map pins.
+# They are not geocoded addresses. A small deterministic offset makes properties
+# visually distributed around a city; demo GPS is explicitly marked unverified.
+CITY_ANCHORS = {
+    "Kolkata": (22.5726, 88.3639), "Howrah": (22.5958, 88.2636), "Delhi": (28.6139, 77.2090),
+    "Gurgaon": (28.4595, 77.0266), "Noida": (28.5355, 77.3910), "Greater Noida": (28.4744, 77.5040),
+    "Mumbai": (19.0760, 72.8777), "Thane": (19.2183, 72.9781), "Navi Mumbai": (19.0330, 73.0297),
+    "Pune": (18.5204, 73.8567), "Bengaluru": (12.9716, 77.5946), "Hyderabad": (17.3850, 78.4867),
+    "Chennai": (13.0827, 80.2707), "Ahmedabad": (23.0225, 72.5714), "Jaipur": (26.9124, 75.7873),
+    "Chandigarh": (30.7333, 76.7794), "Lucknow": (26.8467, 80.9462), "Kochi": (9.9312, 76.2673),
+    "Bhubaneswar": (20.2961, 85.8245), "Dubai": (25.2048, 55.2708), "Abu Dhabi": (24.4539, 54.3773),
+    "London": (51.5072, -0.1276), "Manchester": (53.4808, -2.2426), "Birmingham": (52.4862, -1.8904),
+    "New York": (40.7128, -74.0060), "Houston": (29.7604, -95.3698), "Los Angeles": (34.0522, -118.2437),
+    "Chicago": (41.8781, -87.6298), "Toronto": (43.6532, -79.3832), "Vancouver": (49.2827, -123.1207),
+    "Singapore": (1.3521, 103.8198), "Sydney": (-33.8688, 151.2093), "Lisbon": (38.7223, -9.1393),
+}
+
+
+def synthetic_gps(city: str, property_id: str) -> tuple[float, float]:
+    lat, lon = CITY_ANCHORS.get(city, (0.0, 0.0))
+    digest = hashlib.sha256(property_id.encode("utf-8")).digest()
+    # offsets approximately within a 2-5 km radius, deliberately not street-accurate
+    lat_offset = (int.from_bytes(digest[:4], "big") / 0xFFFFFFFF - 0.5) * 0.045
+    lon_offset = (int.from_bytes(digest[4:8], "big") / 0xFFFFFFFF - 0.5) * 0.055
+    return round(lat + lat_offset, 7), round(lon + lon_offset, 7)
 
 
 def build() -> list[dict]:
@@ -360,6 +389,7 @@ def make_property(rng: random.Random, pid: str, group: str, country: str, city: 
                f"Expect {lifestyle[0]} and {lifestyle[-1]}."]
     description = " ".join([rng.choice(openers), *middle[:rng.randint(2, 4)], rng.choice(closers)])
 
+    latitude, longitude = synthetic_gps(city, pid)
     record = {
         "property_id": pid,
         "property_name": name,
@@ -369,6 +399,10 @@ def make_property(rng: random.Random, pid: str, group: str, country: str, city: 
         "city": city,
         "locality": locality,
         "address": address,
+        "latitude": latitude,
+        "longitude": longitude,
+        "location_source": "synthetic_city_anchor_offset",
+        "location_verified": False,
         "property_type": ptype,
         "property_category": category,
         "listing_type": listing,
@@ -418,7 +452,7 @@ def make_property(rng: random.Random, pid: str, group: str, country: str, city: 
 CSV_LIST_SEP = " | "
 CSV_COLUMNS = [
     "property_id", "property_name", "project_name", "developer", "country", "city", "locality",
-    "address", "property_type", "property_category", "listing_type", "price", "currency",
+    "address", "latitude", "longitude", "location_source", "location_verified", "property_type", "property_category", "listing_type", "price", "currency",
     "price_period", "price_usd_approx", "bedrooms", "bathrooms", "area", "area_unit",
     "carpet_area", "built_up_area", "furnishing", "floor", "total_floors", "parking",
     "construction_status", "possession_date", "availability_status", "amenities",

@@ -67,3 +67,14 @@ only the `demo` rows.
 - **A static website.** It is free, fast, needs no server and can't leak server secrets.
 - **The simulated call.** It keeps the demo working with no microphone, no Vapi credit and no
   network voice.
+
+
+## Sales intelligence and synthetic GPS (upgrade branch)
+
+Vapi remains the sole conversation/LLM layer. Its Function tools call the FastAPI gateway;
+handlers execute business logic and read/write the database. Added backend tools include
+`sales_intelligence`, `property_location_intelligence`, and `property_deep_analysis`.
+The sales scenario library contains 550 contextual scenario IDs. Conversation state carries an
+active tree/node and a paused stack to support topic interruption and resume. Property records
+can store synthetic GPS coordinates with source and verification metadata; synthetic pins must
+not be described as real/geocoded locations. See `docs/sales-intelligence-upgrade.md`.

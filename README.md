@@ -54,6 +54,7 @@ All guides are in [docs/](docs/):
 - [demo](docs/demo.md)
 - [architecture](docs/architecture.md)
 - [troubleshooting](docs/troubleshooting.md)
+- [sales intelligence upgrade](docs/sales-intelligence-upgrade.md)
 - [production upgrade](docs/production-upgrade.md)
 - [test results](docs/test-results.md)
 

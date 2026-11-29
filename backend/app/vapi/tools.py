@@ -6,6 +6,7 @@ ready-to-say words, and never invents a price, date, offer or appointment."""
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Awaitable, Callable
@@ -28,7 +29,7 @@ from app.models import (
     SiteVisit,
     TeamMember,
 )
-from app.money import USD_RATES
+from app.money import USD_RATES, to_usd
 from app.parsing import parse_amount, parse_int
 from app.properties import engine
 from app.settings import get_settings
@@ -976,3 +977,158 @@ NATIVE_END_CALL = {"type": "endCall"}
 
 def currencies() -> list[str]:
     return sorted(USD_RATES)
+
+
+# ----------------------- sales intelligence (backend-controlled decision scenarios)
+from app.sales import intelligence as sales_intelligence  # noqa: E402
+
+
+@tool(
+    "sales_intelligence",
+    "Resolve a buyer's objection or sales situation against ESTARA's interconnected scenario "
+    "library (550 contextual scenarios). Use for objections, hesitation, negotiation, buyer "
+    "questions, interruptions, changing requirements and next-step strategy. Pass the current "
+    "tree state so an interrupted path can be paused and resumed. This returns strategy, not "
+    "property facts; retrieve facts through the appropriate property tool.",
+    {
+        "utterance": S,
+        "category": S | {"enum": ["price_value", "trust_verification", "location_connectivity", "property_features", "availability_possession", "family_lifestyle", "investment", "financing_process", "comparison_decision", "readiness_followup", "conversation_recovery"]},
+        "buyer_context": S | {"enum": ["first_time_buyer", "family_home", "young_professional", "investor", "relocating_buyer"]},
+        "active_tree": S,
+        "active_node": S,
+        "paused_stack": {"type": "array", "items": {"type": "object", "properties": {"tree": S, "node": S, "context": {"type": "object"}}, "required": ["tree", "node"]}},
+        "context": {"type": "object"},
+        "tree_complete": B,
+    },
+    ["utterance"],
+)
+async def sales_intelligence_tool(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    utterance = str(a.get("utterance") or "")[:1000]
+    if a.get("tree_complete"):
+        state = sales_intelligence.resume_state(a.get("paused_stack"))
+        result = {"status": "resumed" if state["resumed"] else "complete", "state": state,
+                  "instruction": "Resume the previous tree at its saved node if one exists."}
+    else:
+        match = sales_intelligence.resolve(utterance, a.get("category"), a.get("buyer_context"))
+        if match.get("status") == "ok":
+            state = sales_intelligence.transition_state(
+                a.get("active_tree"), a.get("active_node"), a.get("paused_stack"),
+                match["category"], match["archetype"], a.get("context") or {},
+            )
+            result = match | {"state": state,
+                "instruction": "Apply the strategy, use factual backend tools as needed, then resume the paused tree when this interruption is resolved. Never fabricate facts."}
+        else:
+            result = match | {"instruction": "Ask one natural clarifying question; do not force a sales response."}
+    await crm.event(ctx.db, lead, "sales_intelligence", json.dumps(result, ensure_ascii=False)[:1800],
+                   actor=ctx.actor, category="decision_tree")
+    return result
+
+
+@tool(
+    "property_location_intelligence",
+    "Retrieve a property's location profile: coordinates and their verification/source status, "
+    "locality, stored connectivity and landmarks. Demo GPS pins are synthetic approximate city "
+    "anchors, not real addresses or verified navigation. Use for location questions; never "
+    "invent road distances or travel times.",
+    {"property_id": PID},
+    ["property_id"],
+)
+async def property_location_intelligence(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    p = await _property(ctx.db, a.get("property_id"), ctx.call.lead_id)
+    if p is None:
+        return {"status": "unavailable", "message": "Property not found in inventory."}
+    await crm.link_property(ctx.db, lead, p.id, "location_checked")
+    coords = None
+    if p.latitude is not None and p.longitude is not None:
+        coords = {"latitude": float(p.latitude), "longitude": float(p.longitude)}
+    demo = p.data_source == "demo"
+    return {
+        "status": "ok",
+        "property": p.name,
+        "address": p.address,
+        "locality": p.locality,
+        "city": p.city,
+        "coordinates": coords,
+        "coordinate_source": p.location_source or "not recorded",
+        "coordinates_verified": bool(p.location_verified),
+        "demo_warning": "This demo's GPS pin is synthetic and approximate; it is not a real property location." if demo else None,
+        "connectivity": p.connectivity or [],
+        "nearby_landmarks": p.landmarks or [],
+        "travel_time_available": False,
+        "instruction": "Explain the stored locality/connectivity facts. Do not convert distances to travel times or call synthetic coordinates precise.",
+    }
+
+
+@tool(
+    "property_deep_analysis",
+    "Analyse one inventory property against the current buyer profile. Returns evidence-based "
+    "fit, strengths, limitations, missing facts and a recommendation. Never certify a property "
+    "or promise investment performance.",
+    {"property_id": PID},
+    ["property_id"],
+)
+async def property_deep_analysis(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    lead = await ctx.lead()
+    p = await _property(ctx.db, a.get("property_id"), ctx.call.lead_id)
+    if p is None:
+        return {"status": "unavailable", "message": "Property not found in inventory."}
+    buyer = crm.prefs(lead)
+    score_parts: list[dict[str, Any]] = []
+    max_score = 0
+    score = 0
+    if buyer.budget_amount and buyer.budget_currency:
+        max_score += 30
+        price = p.price_amount
+        budget = buyer.budget_amount
+        if p.currency != buyer.budget_currency:
+            price = to_usd(p.price_amount, p.currency)
+            budget = to_usd(buyer.budget_amount, buyer.budget_currency)
+        if budget is not None:
+            ok = price <= budget if buyer.budget_type in ("fixed", "maximum") else price <= budget * (1 + (buyer.stretch_pct or 10) / 100)
+            pts = 30 if ok else 0
+            score += pts
+            score_parts.append({"factor": "budget", "score": pts, "max": 30, "reason": "within stated limit" if ok else "above stated budget"})
+        else:
+            score_parts.append({"factor": "budget", "score": None, "max": 30, "reason": "currency comparison unavailable"})
+    if buyer.bedrooms_min is not None:
+        max_score += 25
+        match = p.bedrooms is not None and p.bedrooms >= buyer.bedrooms_min
+        pts = 25 if match else 0
+        score += pts
+        score_parts.append({"factor": "bedrooms", "score": pts, "max": 25, "reason": "meets bedroom requirement" if match else "does not meet recorded bedroom requirement"})
+    if buyer.cities or buyer.localities:
+        max_score += 25
+        loc = (p.city or "").lower() in [x.lower() for x in buyer.cities] or (p.locality or "").lower() in [x.lower() for x in buyer.localities]
+        pts = 25 if loc else 0
+        score += pts
+        score_parts.append({"factor": "location", "score": pts, "max": 25, "reason": "matches saved location preference" if loc else "outside exact saved location preference"})
+    if buyer.amenities:
+        max_score += 20
+        available = {x.lower() for x in (p.amenities or [])}
+        matched = [x for x in buyer.amenities if x.lower() in available]
+        pts = round(20 * len(matched) / max(1, len(buyer.amenities)))
+        score += pts
+        score_parts.append({"factor": "amenities", "score": pts, "max": 20, "reason": f"{len(matched)} of {len(buyer.amenities)} saved amenity preferences matched"})
+    total = round(score / max_score * 100) if max_score else None
+    missing = []
+    if not p.address: missing.append("full address")
+    if p.latitude is None or p.longitude is None: missing.append("GPS coordinates")
+    if not p.carpet_area: missing.append("carpet area")
+    if not p.built_up_area: missing.append("built-up area")
+    if not p.possession_date and p.construction_status != "ready": missing.append("verified possession date")
+    if not p.location_verified: missing.append("independently verified location")
+    strengths = list(p.advantages or [])[:4]
+    limitations = list(p.disadvantages or [])[:4]
+    return {
+        "status": "ok", "property": p.name, "buyer_fit_score": total,
+        "score_note": "An explainable demo fit score based only on available buyer preferences; not a property quality rating.",
+        "score_factors": score_parts, "strengths": strengths, "limitations": limitations,
+        "amenities": (p.amenities or [])[:8], "connectivity": (p.connectivity or [])[:6],
+        "availability": p.availability, "construction_status": p.construction_status,
+        "price": {"amount": float(p.price_amount), "currency": p.currency, "period": p.price_period},
+        "missing_or_unverified": missing,
+        "buyer_fit_summary": "Strongest when it matches the buyer's recorded priorities; discuss score trade-offs openly." if total is not None else "More buyer requirements are needed for a personalised fit assessment.",
+        "recommendation": "Present with the documented strengths and limitations; verify missing facts with staff before the buyer relies on them.",
+    }
