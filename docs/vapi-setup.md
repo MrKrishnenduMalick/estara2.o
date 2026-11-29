@@ -39,7 +39,7 @@ nearby.
 Don't edit these by hand in Vapi; the next sync overwrites them:
 
 - the system prompt (`estara-prompt-v4`) and the first message
-- the 15 ESTARA function tools and Vapi's built-in end-call tool, each with its own short
+- the ESTARA function tools (including sales intelligence, location intelligence and property analysis) and Vapi's built-in end-call tool, each with its own short
   "while I check" line. Background saves are silent, replacing Vapi's default "Hold on a sec".
 - the server address for call events (`/api/vapi/events`)
 - the maximum call length (`MAX_CALL_SECONDS`, 5 minutes by default)
@@ -53,3 +53,8 @@ Don't edit these by hand in Vapi; the next sync overwrites them:
 
 You can change these with `MAX_CALL_SECONDS`, `VOICE_CALLS_PER_DAY` and `VOICE_CALLS_PER_IP_HOUR`.
 To switch live voice off, set `LIVE_VOICE_ENABLED=false`.
+
+
+After the sales-intelligence upgrade, the managed tool set includes `sales_intelligence`,
+`property_location_intelligence`, and `property_deep_analysis`. Use the existing sync command
+rather than manually creating duplicate tools. See `docs/sales-intelligence-upgrade.md`.
