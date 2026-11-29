@@ -131,8 +131,11 @@ CITY_ANCHORS = {
 }
 
 
-def synthetic_gps(city: str, property_id: str) -> tuple[float, float]:
-    lat, lon = CITY_ANCHORS.get(city, (0.0, 0.0))
+def synthetic_gps(city: str, property_id: str) -> tuple[float | None, float | None]:
+    anchor = CITY_ANCHORS.get(city)
+    if anchor is None:
+        return None, None
+    lat, lon = anchor
     digest = hashlib.sha256(property_id.encode("utf-8")).digest()
     # offsets approximately within a 2-5 km radius, deliberately not street-accurate
     lat_offset = (int.from_bytes(digest[:4], "big") / 0xFFFFFFFF - 0.5) * 0.045
