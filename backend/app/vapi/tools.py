@@ -29,7 +29,7 @@ from app.models import (
     SiteVisit,
     TeamMember,
 )
-from app.money import USD_RATES
+from app.money import USD_RATES, to_usd
 from app.parsing import parse_amount, parse_int
 from app.properties import engine
 from app.settings import get_settings
@@ -1080,8 +1080,11 @@ async def property_deep_analysis(ctx: ToolContext, a: dict[str, Any]) -> dict[st
     score = 0
     if buyer.budget_amount and buyer.budget_currency:
         max_score += 30
-        price = p.price_amount if p.currency == buyer.budget_currency else p.price_usd
-        budget = buyer.budget_amount if p.currency == buyer.budget_currency else None
+        price = p.price_amount
+        budget = buyer.budget_amount
+        if p.currency != buyer.budget_currency:
+            price = to_usd(p.price_amount, p.currency)
+            budget = to_usd(buyer.budget_amount, buyer.budget_currency)
         if budget is not None:
             ok = price <= budget if buyer.budget_type in ("fixed", "maximum") else price <= budget * (1 + (buyer.stretch_pct or 10) / 100)
             pts = 30 if ok else 0
