@@ -271,6 +271,13 @@ def normalise(
             "fully_furnished": "furnished",
             "unfurnished": "unfurnished",
         }.get(furnishing)
+    latitude = _number(get("latitude"), "latitude", errs)
+    longitude = _number(get("longitude"), "longitude", errs)
+    if latitude is not None and not Decimal("-90") <= latitude <= Decimal("90"):
+        errs.append("latitude must be between -90 and 90")
+    if longitude is not None and not Decimal("-180") <= longitude <= Decimal("180"):
+        errs.append("longitude must be between -180 and 180")
+
     code = _text(get("property_id"), 40)
     if code and not re.fullmatch(r"[A-Za-z0-9._\-]+", code):
         errs.append("property_id may only contain letters, digits, dot, dash and underscore")
@@ -284,8 +291,8 @@ def normalise(
         "city": _text(get("city"), 80),
         "locality": _text(get("locality"), 120),
         "address": _text(get("address"), 300),
-        "latitude": _number(get("latitude"), "latitude", errs),
-        "longitude": _number(get("longitude"), "longitude", errs),
+        "latitude": latitude,
+        "longitude": longitude,
         "location_source": _text(get("location_source"), 32),
         "location_verified": str(get("location_verified") or "").lower() in ("true", "1", "yes", "verified"),
         "property_type": ptype,
