@@ -1,6 +1,6 @@
 export type Card = {
   id: string; code: string; name: string; project: string | null; developer: string | null;
-  country: string; city: string; locality: string | null; type: string; type_label: string;
+  country: string; city: string; locality: string | null; latitude: number | null; longitude: number | null;\n  location_source: string | null; location_verified: boolean; type: string; type_label: string;
   category: string; listing_type: string; price: number; currency: string; price_period: string;
   price_text: string; price_usd: number; price_usd_text: string; bedrooms: number | null;
   bathrooms: number | null; area: number | null; area_unit: string; construction_status: string;
