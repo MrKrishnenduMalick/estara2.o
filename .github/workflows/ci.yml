@@ -30,7 +30,7 @@ jobs:
           python-version: "3.12"
       - run: pip install ".[dev]"
       - run: ruff check app tests
-      - run: python ../dataset/validate.py
+      - run: python ../dataset/generate.py\n      - run: python ../dataset/validate.py
       - run: python -m pytest -q
 
   frontend:
