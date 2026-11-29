@@ -1,6 +1,6 @@
 """ESTARA real-estate sales decision library.
 
-The library is backend business logic, not another model/API. It creates 600 scenario
+The library is backend business logic, not another model/API. It creates 550 scenario
 records from 110 objection/question/situation archetypes and five buyer contexts. The
 scenario resolver is deterministic and returns safe next-action guidance plus a resumable
 tree-stack contract for Vapi to carry between calls.
@@ -186,7 +186,7 @@ def resolve(utterance: str, category: str | None = None, buyer_context: str | No
     scenario = ranked[0][1] if ranked else None
     if scenario is None and selected_category:
         entries = ARCHETYPES.get(selected_category, [])
-        scenario = next((SCENARIOS[0] for _ in []), None)
+        scenario = None
         if entries:
             code, phrases, strategy = entries[0]
             scenario = {
