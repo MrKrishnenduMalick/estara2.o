@@ -25,3 +25,12 @@ def test_interruption_pushes_previous_tree_and_resume_pops_it():
     assert resumed["resumed"]["node"] == "too_expensive"
     assert resumed["active_tree"] == "price_value"
     assert resumed["paused_stack"] == []
+
+def test_scenario_uses_selected_buyer_context():
+    result = resolve(
+        "This apartment is too expensive for my budget",
+        buyer_context="family_home",
+    )
+    assert result["status"] == "ok"
+    assert result["buyer_context"] == "family_home"
+    assert result["scenario_id"].endswith("FAMILY_HOME")
