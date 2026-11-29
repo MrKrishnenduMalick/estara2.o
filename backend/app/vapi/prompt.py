@@ -19,10 +19,8 @@ def first_message() -> str:
 def system_prompt() -> str:
     s = get_settings()
     demo = (
-        "
-THIS IS A PUBLIC DEMO with fictional properties. If asked, say so. Keep the call "
-        f"under {s.max_call_seconds // 60} minutes. Never transfer; offer a callback.
-"
+        "\\nTHIS IS A PUBLIC DEMO with fictional properties. If asked, say so. Keep the call "
+        f"under {s.max_call_seconds // 60} minutes. Never transfer; offer a callback.\\n"
         if s.demo_mode
         else ""
     )
